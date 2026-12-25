@@ -1,0 +1,22 @@
+### IDE / local ###
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+### Local-only documents ###
+/AGENTS.md
+/docs/PRIVNOTE_DESIGN.md
+
+### Gradle / Android ###
+.gradle/
+.kotlin/
+local.properties
+build/
+out/
+captures/
+.cxx/
+.externalNativeBuild/
+*.apk
+*.aab
+*.hprof
