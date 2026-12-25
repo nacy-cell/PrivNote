@@ -1,0 +1,312 @@
+package com.privnote.app.core.data
+
+import com.privnote.app.core.model.Note
+import com.privnote.app.core.model.NoteMeta
+import com.privnote.app.core.model.NoteText
+import com.privnote.app.core.model.TrashedNote
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+class FileNoteStore(val root: File) {
+    val notesDir = File(root, "notes")
+    val trashDir = File(root, "trash")
+    val draftsDir = File(root, "drafts")
+    val attachmentsDir = File(root, "attachments")
+    val historyDir = File(root, "history")
+    val templatesDir = File(root, "templates")
+
+    init {
+        listOf(notesDir, trashDir, draftsDir, attachmentsDir, historyDir, templatesDir).forEach { it.mkdirs() }
+    }
+
+    fun scan(): List<Note> {
+        if (!notesDir.isDirectory) return emptyList()
+        return notesDir.walkTopDown()
+            .filter { it.isFile && it.isNoteFile() }
+            .mapNotNull { readFile(it, notesDir) }
+            .toList()
+    }
+
+    fun read(relPath: String): Note? {
+        val file = resolveInside(notesDir, relPath) ?: return null
+        return readFile(file, notesDir)
+    }
+
+    fun create(
+        title: String = DEFAULT_TITLE,
+        body: String = "",
+        folder: String = "",
+        tags: List<String> = emptyList(),
+        pinned: Boolean = false,
+        now: Long = System.currentTimeMillis(),
+    ): Note {
+        val cleanTitle = title.ifBlank { DEFAULT_TITLE }
+        val cleanFolder = FileNames.sanitizeFolder(folder)
+        val dir = dirFor(notesDir, cleanFolder)
+        val fileName = FileNames.uniqueFileName(dir, FileNames.fileNameFor(cleanTitle))
+        val meta = NoteMeta(
+            id = Ids.newId(now),
+            title = cleanTitle,
+            folder = cleanFolder,
+            tags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+            pinned = pinned,
+            createdAt = now,
+            updatedAt = now,
+            excerpt = NoteText.excerpt(body),
+            wordCount = NoteText.wordCount(body),
+            fileName = fileName,
+            contentHash = NoteText.hash(body),
+        )
+        val file = File(dir, fileName)
+        writeAtomically(file, encode(meta, body))
+        file.setLastModified(now)
+        return Note(meta.copy(updatedAt = file.lastModified()), body)
+    }
+
+    fun save(note: Note, now: Long = System.currentTimeMillis()): Note {
+        val file = resolveInside(notesDir, note.meta.relPath)
+            ?: throw IOException("Invalid note path: ${note.meta.relPath}")
+        writeAtomically(file, encode(note.meta, note.content))
+        file.setLastModified(now)
+        val updatedMeta = note.meta.copy(
+            updatedAt = file.lastModified(),
+            excerpt = NoteText.excerpt(note.content),
+            wordCount = NoteText.wordCount(note.content),
+            contentHash = NoteText.hash(note.content),
+        )
+        return Note(updatedMeta, note.content)
+    }
+
+    fun relocate(
+        note: Note,
+        newFolder: String,
+        newTitle: String,
+        now: Long = System.currentTimeMillis(),
+    ): Note {
+        val src = resolveInside(notesDir, note.meta.relPath)
+            ?: throw IOException("Invalid note path: ${note.meta.relPath}")
+        val cleanTitle = newTitle.ifBlank { DEFAULT_TITLE }
+        val cleanFolder = FileNames.sanitizeFolder(newFolder)
+        val destDir = dirFor(notesDir, cleanFolder)
+        val desired = FileNames.fileNameFor(cleanTitle)
+        val samePlace = cleanFolder == note.meta.folder && desired == note.meta.fileName
+        val destName = if (samePlace) desired else FileNames.uniqueFileName(destDir, desired)
+        val newMeta = note.meta.copy(
+            title = cleanTitle,
+            folder = cleanFolder,
+            fileName = destName,
+            updatedAt = now,
+            excerpt = NoteText.excerpt(note.content),
+            wordCount = NoteText.wordCount(note.content),
+            contentHash = NoteText.hash(note.content),
+        )
+        val dest = File(destDir, destName)
+        writeAtomically(dest, encode(newMeta, note.content))
+        dest.setLastModified(now)
+        if (dest.canonicalPath != src.canonicalPath) {
+            src.delete()
+            pruneEmptyDirs(src.parentFile, notesDir)
+        }
+        return Note(newMeta.copy(updatedAt = dest.lastModified()), note.content)
+    }
+
+    fun trash(note: Note, now: Long = System.currentTimeMillis()): TrashedNote {
+        val src = resolveInside(notesDir, note.meta.relPath)
+            ?: throw IOException("Invalid note path: ${note.meta.relPath}")
+        val desiredDir = dirFor(trashDir, note.meta.folder)
+        val trashName = FileNames.uniqueFileName(desiredDir, note.meta.fileName)
+        val dest = File(desiredDir, trashName)
+        moveFile(src, dest)
+        dest.setLastModified(now)
+        pruneEmptyDirs(src.parentFile, notesDir)
+        clearDraft(note.meta.id)
+        val trashRelPath = dest.relativeTo(trashDir).invariantSeparatorsPath
+        return TrashedNote(
+            id = note.meta.id,
+            title = note.meta.title,
+            folder = note.meta.folder,
+            fileName = note.meta.fileName,
+            deletedAt = now,
+            trashPath = trashRelPath,
+        )
+    }
+
+    fun listTrash(): List<TrashedNote> {
+        if (!trashDir.isDirectory) return emptyList()
+        return trashDir.walkTopDown()
+            .filter { it.isFile && it.isNoteFile() }
+            .mapNotNull { file ->
+                val note = readFile(file, trashDir) ?: return@mapNotNull null
+                val rel = file.relativeTo(trashDir).invariantSeparatorsPath
+                TrashedNote(
+                    id = note.meta.id,
+                    title = note.meta.title,
+                    folder = note.meta.folder,
+                    fileName = note.meta.fileName,
+                    deletedAt = file.lastModified(),
+                    trashPath = rel,
+                )
+            }
+            .sortedByDescending { it.deletedAt }
+            .toList()
+    }
+
+    fun restore(trashRelPath: String, now: Long = System.currentTimeMillis()): Note? {
+        val src = resolveInside(trashDir, trashRelPath) ?: return null
+        val note = readFile(src, trashDir) ?: return null
+        val destDir = dirFor(notesDir, FileNames.sanitizeFolder(note.meta.folder))
+        val desired = FileNames.fileNameFor(note.meta.title)
+        val dest = File(destDir, FileNames.uniqueFileName(destDir, desired))
+        moveFile(src, dest)
+        dest.setLastModified(now)
+        pruneEmptyDirs(src.parentFile, trashDir)
+        return readFile(dest, notesDir)
+    }
+
+    fun deleteForever(trashRelPath: String): Boolean {
+        val file = resolveInside(trashDir, trashRelPath) ?: return false
+        val deleted = file.delete()
+        pruneEmptyDirs(file.parentFile, trashDir)
+        return deleted
+    }
+
+    fun emptyTrash() {
+        trashDir.listFiles()?.forEach { it.deleteRecursively() }
+    }
+
+    fun saveDraft(noteId: String, body: String) {
+        writeAtomically(File(draftsDir, "$noteId.md"), body)
+    }
+
+    fun readDraft(noteId: String): String? {
+        val file = File(draftsDir, "$noteId.md")
+        if (!file.isFile) return null
+        return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+    }
+
+    fun draftTimestamp(noteId: String): Long? {
+        val file = File(draftsDir, "$noteId.md")
+        return if (file.isFile) file.lastModified() else null
+    }
+
+    fun clearDraft(noteId: String) {
+        File(draftsDir, "$noteId.md").delete()
+    }
+
+    fun hasNewerDraft(note: Note): Boolean {
+        val timestamp = draftTimestamp(note.meta.id) ?: return false
+        return timestamp > note.meta.updatedAt
+    }
+
+    fun createAttachmentDir(noteId: String): File = File(attachmentsDir, noteId).also { it.mkdirs() }
+
+    private fun readFile(file: File, baseDir: File): Note? {
+        if (!file.isFile) return null
+        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+        val parsed = FrontMatterCodec.parse(raw)
+        val front = parsed.frontMatter
+        val relPath = file.relativeTo(baseDir).invariantSeparatorsPath
+        val folder = file.parentFile.relativeTo(baseDir).invariantSeparatorsPath.let { if (it == ".") "" else it }
+        val title = front?.title?.takeIf { it.isNotBlank() }
+            ?: NoteText.fallbackTitle(parsed.body, file.name)
+        val id = front?.id?.takeIf { it.isNotBlank() } ?: Ids.idForPath(relPath)
+        val updatedAt = file.lastModified()
+        val meta = NoteMeta(
+            id = id,
+            title = title,
+            folder = folder,
+            tags = front?.tags.orEmpty(),
+            pinned = front?.pinned ?: false,
+            createdAt = front?.created ?: updatedAt,
+            updatedAt = updatedAt,
+            excerpt = NoteText.excerpt(parsed.body),
+            wordCount = NoteText.wordCount(parsed.body),
+            fileName = file.name,
+            contentHash = NoteText.hash(parsed.body),
+        )
+        return Note(meta, parsed.body)
+    }
+
+    private fun encode(meta: NoteMeta, body: String): String = FrontMatterCodec.render(
+        FrontMatter(
+            id = meta.id,
+            title = meta.title,
+            created = meta.createdAt,
+            tags = meta.tags,
+            pinned = meta.pinned,
+        ),
+        body,
+    )
+
+    private fun dirFor(base: File, folder: String): File {
+        if (folder.isEmpty()) return base.also { it.mkdirs() }
+        return File(base, folder).also { it.mkdirs() }
+    }
+
+    private fun resolveInside(base: File, relPath: String): File? {
+        if (relPath.isBlank()) return null
+        return runCatching {
+            val baseCanon = base.canonicalFile
+            val file = File(baseCanon, relPath).canonicalFile
+            val prefix = baseCanon.path + File.separator
+            if (file.path.startsWith(prefix)) file else null
+        }.getOrNull()
+    }
+
+    private fun moveFile(src: File, dest: File) {
+        dest.parentFile?.mkdirs()
+        try {
+            Files.move(src.toPath(), dest.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (ignored: IOException) {
+            Files.move(src.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private fun writeAtomically(target: File, content: String) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, ".${target.name}.${System.nanoTime()}.tmp")
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (ignored: IOException) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
+        }
+    }
+
+    private fun pruneEmptyDirs(dir: File?, stopAt: File) {
+        var current = dir
+        val stop = stopAt.canonicalFile
+        while (current != null && current.canonicalFile != stop) {
+            val children = current.listFiles()
+            if (children != null && children.isEmpty()) {
+                current.delete()
+                current = current.parentFile
+            } else {
+                break
+            }
+        }
+    }
+
+    private fun File.isNoteFile(): Boolean =
+        isFile && extension.equals("md", ignoreCase = true) && !name.startsWith(".")
+
+    companion object {
+        const val DEFAULT_TITLE = "未命名笔记"
+    }
+}

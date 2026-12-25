@@ -1,0 +1,179 @@
+package com.privnote.app.core.data
+
+import com.privnote.app.core.model.Note
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class FileNoteStoreTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private fun store() = FileNoteStore(File(temp.root, "files"))
+
+    @Test
+    fun createWritesMarkdownWithFrontMatter() {
+        val store = store()
+        val note = store.create(
+            title = "周会纪要",
+            body = "# 周会\n\n- [ ] 任务",
+            folder = "工作/会议",
+            tags = listOf("工作"),
+            now = 1_700_000_000_000L,
+        )
+        val file = File(store.notesDir, "工作/会议/周会纪要.md")
+        assertTrue(file.isFile)
+        val raw = file.readText()
+        assertTrue(raw.contains("id: ${note.meta.id}"))
+        assertTrue(raw.contains("tags: [工作]"))
+        assertTrue(raw.contains("# 周会"))
+        val scanned = store.scan().single()
+        assertEquals(note.meta.id, scanned.meta.id)
+        assertEquals("周会纪要", scanned.meta.title)
+        assertEquals("工作/会议", scanned.meta.folder)
+        assertEquals("周会\n\n- [ ] 任务", scanned.content.replace("# ", ""))
+        assertEquals(1_700_000_000_000L, scanned.meta.createdAt)
+    }
+
+    @Test
+    fun createsUniqueFileNames() {
+        val store = store()
+        val first = store.create(title = "笔记", body = "one")
+        val second = store.create(title = "笔记", body = "two")
+        assertEquals("笔记.md", first.meta.fileName)
+        assertEquals("笔记 2.md", second.meta.fileName)
+        assertEquals(2, store.scan().size)
+    }
+
+    @Test
+    fun saveUpdatesContentAndMetadata() {
+        val store = store()
+        val created = store.create(title = "测试", body = "初始", now = 1_700_000_000_000L)
+        val saved = store.save(created.copy(content = "# 新标题\n\n更新后的内容"), now = 1_700_000_060_000L)
+        val reread = store.read(saved.meta.relPath)!!
+        assertEquals("# 新标题\n\n更新后的内容", reread.content)
+        assertTrue(reread.meta.excerpt.contains("更新后的内容"))
+        assertEquals(1_700_000_060_000L, reread.meta.updatedAt)
+        assertEquals(saved.meta.id, reread.meta.id)
+    }
+
+    @Test
+    fun relocateMovesFolderAndRenamesFile() {
+        val store = store()
+        val note = store.create(title = "A", body = "content", now = 1_700_000_000_000L)
+        val moved = store.relocate(note, newFolder = "工作/子目录", newTitle = "B", now = 1_700_000_100_000L)
+        assertEquals("工作/子目录", moved.meta.folder)
+        assertEquals("B.md", moved.meta.fileName)
+        assertFalse(File(store.notesDir, "A.md").exists())
+        assertTrue(File(store.notesDir, "工作/子目录/B.md").isFile)
+        val scanned = store.scan().single()
+        assertEquals("B", scanned.meta.title)
+        assertEquals("content", scanned.content)
+    }
+
+    @Test
+    fun relocateToSamePlaceKeepsFileName() {
+        val store = store()
+        val note = store.create(title = "A", body = "content")
+        val saved = store.relocate(note, newFolder = "", newTitle = "A")
+        assertEquals("A.md", saved.meta.fileName)
+        assertEquals(1, store.scan().size)
+    }
+
+    @Test
+    fun relocateAvoidsNameCollisionInTargetFolder() {
+        val store = store()
+        val first = store.create(title = "B", body = "existing")
+        val second = store.create(title = "A", body = "moving")
+        val moved = store.relocate(second, newFolder = "", newTitle = "B")
+        assertEquals("B 2.md", moved.meta.fileName)
+        assertEquals(2, store.scan().size)
+        assertEquals(first.meta.id, store.scan().first { it.meta.fileName == "B.md" }.meta.id)
+    }
+
+    @Test
+    fun trashRestoreAndDelete() {
+        val store = store()
+        val note = store.create(title = "回收测试", body = "内容", folder = "资料", tags = listOf("t"))
+        val trashed = store.trash(note, now = 1_700_000_200_000L)
+        assertTrue(store.scan().isEmpty())
+        val trashList = store.listTrash()
+        assertEquals(1, trashList.size)
+        assertEquals("资料", trashList.single().folder)
+        assertEquals("回收测试", trashList.single().title)
+        assertEquals(trashed.trashPath, trashList.single().trashPath)
+        val restored = store.restore(trashed.trashPath, now = 1_700_000_300_000L)!!
+        assertEquals("内容", restored.content)
+        assertEquals("资料", restored.meta.folder)
+        assertEquals(listOf("t"), restored.meta.tags)
+        assertTrue(store.listTrash().isEmpty())
+        assertEquals(1, store.scan().size)
+        val trashedAgain = store.trash(restored)
+        assertTrue(store.deleteForever(trashedAgain.trashPath))
+        assertTrue(store.listTrash().isEmpty())
+    }
+
+    @Test
+    fun trashHandlesRepeatedDeletionOfSameName() {
+        val store = store()
+        val first = store.create(title = "同名", body = "one")
+        store.trash(first)
+        val second = store.create(title = "同名", body = "two")
+        store.trash(second)
+        assertEquals(2, store.listTrash().size)
+    }
+
+    @Test
+    fun draftsAreTrackedAndClearable() {
+        val store = store()
+        val note = store.create(title = "草稿", body = "original", now = 1_700_000_000_000L)
+        assertNull(store.readDraft(note.meta.id))
+        assertFalse(store.hasNewerDraft(note))
+        store.saveDraft(note.meta.id, "unsaved text")
+        assertEquals("unsaved text", store.readDraft(note.meta.id))
+        File(store.draftsDir, "${note.meta.id}.md").setLastModified(1_700_000_500_000L)
+        assertTrue(store.hasNewerDraft(note))
+        store.clearDraft(note.meta.id)
+        assertNull(store.readDraft(note.meta.id))
+        assertFalse(store.hasNewerDraft(note))
+    }
+
+    @Test
+    fun rejectsPathTraversal() {
+        val store = store()
+        val outside = File(temp.root, "secret.md")
+        outside.writeText("secret")
+        assertNull(store.read("../secret.md"))
+        assertFalse(store.deleteForever("../secret.md"))
+        assertFalse(store.deleteForever("../../secret.md"))
+        assertTrue(outside.exists())
+    }
+
+    @Test
+    fun scansPlainMarkdownWithoutFrontMatter() {
+        val store = store()
+        File(store.notesDir, "导入笔记.md").writeText("# 导入标题\n\n正文内容")
+        val scanned: Note = store.scan().single()
+        assertEquals("导入标题", scanned.meta.title)
+        assertEquals("导入笔记.md", scanned.meta.fileName)
+        assertEquals("导入标题\n\n正文内容", scanned.content.removePrefix("# "))
+        assertNotNull(scanned.meta.id)
+        assertEquals(scanned.meta.id, store.scan().single().meta.id)
+    }
+
+    @Test
+    fun sanitizesTitlesAndFolders() {
+        val store = store()
+        val note = store.create(title = "a/b:c*?", body = "", folder = "../工作/./会议")
+        assertEquals("a b c.md", note.meta.fileName)
+        assertTrue(File(store.notesDir, "工作/会议/a b c.md").isFile)
+        val saved = store.save(note.copy(content = "x"))
+        assertEquals("工作/会议", saved.meta.folder)
+    }
+}
