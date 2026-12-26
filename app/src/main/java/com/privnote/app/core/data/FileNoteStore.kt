@@ -209,7 +209,7 @@ class FileNoteStore(val root: File) {
         val parsed = FrontMatterCodec.parse(raw)
         val front = parsed.frontMatter
         val relPath = file.relativeTo(baseDir).invariantSeparatorsPath
-        val folder = file.parentFile.relativeTo(baseDir).invariantSeparatorsPath.let { if (it == ".") "" else it }
+        val folder = file.parentFile?.relativeTo(baseDir)?.invariantSeparatorsPath?.let { if (it == ".") "" else it } ?: ""
         val title = front?.title?.takeIf { it.isNotBlank() }
             ?: NoteText.fallbackTitle(parsed.body, file.name)
         val id = front?.id?.takeIf { it.isNotBlank() } ?: Ids.idForPath(relPath)

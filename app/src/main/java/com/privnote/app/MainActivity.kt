@@ -14,21 +14,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.privnote.app.ui.theme.PrivNoteTheme
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             PrivNoteTheme {
-                PrivNoteApp()
+                PrivNoteRoot()
             }
         }
     }
 }
 
 @Composable
-private fun PrivNoteApp() {
+private fun PrivNoteRoot() {
     Scaffold { innerPadding ->
         Box(
             modifier = Modifier
