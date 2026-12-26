@@ -30,3 +30,14 @@ data class TrashedNote(
     val deletedAt: Long,
     val trashPath: String,
 )
+
+data class SearchResult(
+    val id: String,
+    val title: String,
+    val folder: String,
+    val tags: List<String>,
+    val updatedAt: Long,
+    val snippet: String,
+    val highlightTerms: List<String>,
+    val titleMatched: Boolean,
+)

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import com.privnote.app.core.data.FileNoteStore
 import com.privnote.app.core.data.NoteDao
+import com.privnote.app.core.data.NoteFtsDao
 import com.privnote.app.core.data.PrivNoteDatabase
 import dagger.Module
 import dagger.Provides
@@ -23,8 +24,13 @@ object AppModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): PrivNoteDatabase =
-        Room.databaseBuilder(context, PrivNoteDatabase::class.java, "privnote.db").build()
+        Room.databaseBuilder(context, PrivNoteDatabase::class.java, "privnote.db")
+            .fallbackToDestructiveMigration(true)
+            .build()
 
     @Provides
     fun provideNoteDao(database: PrivNoteDatabase): NoteDao = database.noteDao()
+
+    @Provides
+    fun provideNoteFtsDao(database: PrivNoteDatabase): NoteFtsDao = database.noteFtsDao()
 }

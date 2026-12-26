@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
@@ -47,6 +48,7 @@ import com.privnote.app.ui.util.formatTimestamp
 @Composable
 fun NotesRoute(
     onOpenNote: (String) -> Unit,
+    onOpenSearch: () -> Unit,
     onOpenTrash: () -> Unit,
     viewModel: NotesViewModel = hiltViewModel(),
 ) {
@@ -57,6 +59,7 @@ fun NotesRoute(
         onCreateNote = { viewModel.createNote(onOpenNote) },
         onOpenNote = onOpenNote,
         onTogglePinned = { note -> viewModel.togglePinned(note.id, note.pinned) },
+        onOpenSearch = onOpenSearch,
         onOpenTrash = onOpenTrash,
     )
 }
@@ -69,6 +72,7 @@ fun NotesScreen(
     onCreateNote: () -> Unit,
     onOpenNote: (String) -> Unit,
     onTogglePinned: (NoteEntity) -> Unit,
+    onOpenSearch: () -> Unit,
     onOpenTrash: () -> Unit,
 ) {
     Scaffold(
@@ -76,6 +80,9 @@ fun NotesScreen(
             TopAppBar(
                 title = { Text(text = "PrivNote", fontWeight = FontWeight.SemiBold) },
                 actions = {
+                    IconButton(onClick = onOpenSearch) {
+                        Icon(imageVector = Icons.Filled.Search, contentDescription = "搜索")
+                    }
                     IconButton(onClick = onOpenTrash) {
                         Icon(imageVector = Icons.Outlined.Delete, contentDescription = "回收站")
                     }

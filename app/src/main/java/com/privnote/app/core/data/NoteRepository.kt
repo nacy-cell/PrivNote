@@ -1,7 +1,10 @@
 package com.privnote.app.core.data
 
 import com.privnote.app.core.model.Note
+import com.privnote.app.core.model.SearchResult
 import com.privnote.app.core.model.TrashedNote
+import com.privnote.app.core.search.SearchTokenizer
+import com.privnote.app.core.search.SnippetBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -19,12 +22,15 @@ data class LoadedNote(
 class NoteRepository @Inject constructor(
     private val store: FileNoteStore,
     private val dao: NoteDao,
+    private val ftsDao: NoteFtsDao,
 ) {
     val notes: Flow<List<NoteEntity>> = dao.observeAll()
 
     suspend fun syncFromDisk() = withContext(Dispatchers.IO) {
-        val entities = store.scan().map { it.meta.toEntity() }
-        dao.replaceAll(entities)
+        val notes = store.scan()
+        dao.replaceAll(notes.map { it.meta.toEntity() })
+        ftsDao.clear()
+        notes.forEach { indexNote(it) }
     }
 
     suspend fun create(
@@ -35,6 +41,7 @@ class NoteRepository @Inject constructor(
     ): Note = withContext(Dispatchers.IO) {
         val note = store.create(title = title, body = body, folder = folder, tags = tags)
         dao.upsert(note.meta.toEntity())
+        indexNote(note)
         note
     }
 
@@ -72,6 +79,7 @@ class NoteRepository @Inject constructor(
         }
         store.clearDraft(saved.meta.id)
         dao.upsert(saved.meta.toEntity())
+        indexNote(saved)
         saved
     }
 
@@ -94,6 +102,7 @@ class NoteRepository @Inject constructor(
         val note = if (entity != null) store.read(entity.relPath) else null
         if (note != null) store.trash(note) else store.clearDraft(id)
         dao.deleteById(id)
+        ftsDao.deleteByNoteId(id)
     }
 
     suspend fun listTrash(): List<TrashedNote> = withContext(Dispatchers.IO) {
@@ -103,6 +112,7 @@ class NoteRepository @Inject constructor(
     suspend fun restore(trashPath: String) = withContext(Dispatchers.IO) {
         val restored = store.restore(trashPath) ?: throw IOException("无法恢复：$trashPath")
         dao.upsert(restored.meta.toEntity())
+        indexNote(restored)
     }
 
     suspend fun deleteForever(trashPath: String) = withContext(Dispatchers.IO) {
@@ -111,5 +121,38 @@ class NoteRepository @Inject constructor(
 
     suspend fun emptyTrash() = withContext(Dispatchers.IO) {
         store.emptyTrash()
+    }
+
+    suspend fun search(rawQuery: String, limit: Int = 50): List<SearchResult> = withContext(Dispatchers.IO) {
+        val terms = rawQuery.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (terms.isEmpty()) return@withContext emptyList()
+        val matchQuery = SearchTokenizer.matchQuery(rawQuery) ?: return@withContext emptyList()
+        val ids = runCatching { ftsDao.searchIds(matchQuery, limit) }.getOrDefault(emptyList())
+        if (ids.isEmpty()) return@withContext emptyList()
+        val entities = dao.getByIds(ids).associateBy { it.id }
+        ids.mapNotNull { id -> entities[id] }.map { entity ->
+            val content = store.read(entity.relPath)?.content ?: ""
+            SearchResult(
+                id = entity.id,
+                title = entity.title,
+                folder = entity.folder,
+                tags = entity.tags,
+                updatedAt = entity.updatedAt,
+                snippet = SnippetBuilder.build(content, terms),
+                highlightTerms = terms,
+                titleMatched = terms.any { entity.title.contains(it, ignoreCase = true) },
+            )
+        }.sortedWith(compareByDescending<SearchResult> { it.titleMatched }.thenByDescending { it.updatedAt })
+    }
+
+    private suspend fun indexNote(note: Note) {
+        ftsDao.deleteByNoteId(note.meta.id)
+        ftsDao.insert(
+            NoteFtsEntity(
+                noteId = note.meta.id,
+                title = SearchTokenizer.tokenize(note.meta.title + " " + note.meta.tags.joinToString(" ")),
+                body = SearchTokenizer.tokenize(note.content),
+            ),
+        )
     }
 }
