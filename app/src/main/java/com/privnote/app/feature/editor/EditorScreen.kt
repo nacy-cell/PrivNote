@@ -27,17 +27,16 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -100,7 +99,7 @@ fun EditorRoute(
         },
         onTitleChange = viewModel::onTitleChange,
         onContentChange = viewModel::onContentChange,
-        onToggleMode = viewModel::toggleMode,
+        onCycleMode = viewModel::cycleMode,
         onSetPinned = viewModel::setPinned,
         onSetFolder = viewModel::setFolder,
         onSetTags = viewModel::setTags,
@@ -116,7 +115,7 @@ fun EditorScreen(
     onBack: () -> Unit,
     onTitleChange: (String) -> Unit,
     onContentChange: (String) -> Unit,
-    onToggleMode: () -> Unit,
+    onCycleMode: () -> Unit,
     onSetPinned: (Boolean) -> Unit,
     onSetFolder: (String) -> Unit,
     onSetTags: (String) -> Unit,
@@ -173,10 +172,13 @@ fun EditorScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onToggleMode) {
-                        Icon(
-                            imageVector = if (state.mode == EditorMode.Edit) Icons.Outlined.Visibility else Icons.Outlined.Edit,
-                            contentDescription = if (state.mode == EditorMode.Edit) "预览" else "编辑",
+                    TextButton(onClick = onCycleMode) {
+                        Text(
+                            text = when (state.mode) {
+                                EditorMode.Edit -> "编辑"
+                                EditorMode.Split -> "实时"
+                                EditorMode.Preview -> "预览"
+                            },
                         )
                     }
                     Box {
@@ -234,17 +236,33 @@ fun EditorScreen(
                 .padding(padding)
                 .imePadding(),
         ) {
+            val onFieldChange: (TextFieldValue) -> Unit = { updated ->
+                contentField = updated
+                onContentChange(updated.text)
+            }
             when (state.mode) {
                 EditorMode.Edit -> EditPane(
                     title = state.title,
                     onTitleChange = onTitleChange,
                     contentField = contentField,
-                    onContentFieldChange = { updated ->
-                        contentField = updated
-                        onContentChange(updated.text)
-                    },
+                    onContentFieldChange = onFieldChange,
                     words = state.words,
                 )
+                EditorMode.Split -> Column(modifier = Modifier.fillMaxSize()) {
+                    EditPane(
+                        title = state.title,
+                        onTitleChange = onTitleChange,
+                        contentField = contentField,
+                        onContentFieldChange = onFieldChange,
+                        words = state.words,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HorizontalDivider()
+                    PreviewPane(
+                        content = state.content,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 EditorMode.Preview -> PreviewPane(content = state.content)
             }
         }
@@ -312,8 +330,9 @@ private fun EditPane(
     contentField: TextFieldValue,
     onContentFieldChange: (TextFieldValue) -> Unit,
     words: Int,
+    modifier: Modifier = Modifier,
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -426,9 +445,9 @@ private fun FormatToolbar(
 }
 
 @Composable
-private fun PreviewPane(content: String) {
+private fun PreviewPane(content: String, modifier: Modifier = Modifier) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),

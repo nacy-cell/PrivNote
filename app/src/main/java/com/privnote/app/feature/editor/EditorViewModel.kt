@@ -22,7 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
-enum class EditorMode { Edit, Preview }
+enum class EditorMode { Edit, Split, Preview }
 
 data class EditorUiState(
     val loaded: Boolean = false,
@@ -86,9 +86,15 @@ class EditorViewModel @Inject constructor(
         scheduleSave()
     }
 
-    fun toggleMode() {
+    fun cycleMode() {
         _state.update {
-            it.copy(mode = if (it.mode == EditorMode.Edit) EditorMode.Preview else EditorMode.Edit)
+            it.copy(
+                mode = when (it.mode) {
+                    EditorMode.Edit -> EditorMode.Split
+                    EditorMode.Split -> EditorMode.Preview
+                    EditorMode.Preview -> EditorMode.Edit
+                },
+            )
         }
     }
 
