@@ -8,6 +8,12 @@
 /AGENTS.md
 /docs/PRIVNOTE_DESIGN.md
 
+### Signing ###
+keystore/
+keystore.properties
+*.jks
+*.keystore
+
 ### Gradle / Android ###
 .gradle/
 .kotlin/
