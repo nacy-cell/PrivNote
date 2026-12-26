@@ -10,6 +10,11 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class LoadedNote(
+    val note: Note,
+    val draftRecovered: Boolean,
+)
+
 @Singleton
 class NoteRepository @Inject constructor(
     private val store: FileNoteStore,
@@ -44,6 +49,16 @@ class NoteRepository @Inject constructor(
         }
     }
 
+    suspend fun loadForEditing(id: String): LoadedNote? = withContext(Dispatchers.IO) {
+        val entity = dao.getById(id) ?: return@withContext null
+        val note = store.read(entity.relPath) ?: return@withContext null
+        if (store.hasNewerDraft(note)) {
+            val draft = store.readDraft(note.meta.id)
+            if (draft != null) return@withContext LoadedNote(note.copy(content = draft), draftRecovered = true)
+        }
+        LoadedNote(note, draftRecovered = false)
+    }
+
     suspend fun save(note: Note): Note = withContext(Dispatchers.IO) {
         val cleanFolder = FileNames.sanitizeFolder(note.meta.folder)
         val desiredFileName = FileNames.fileNameFor(note.meta.title)
@@ -74,13 +89,11 @@ class NoteRepository @Inject constructor(
         dao.upsert(saved.meta.toEntity())
     }
 
-    suspend fun trash(note: Note) = withContext(Dispatchers.IO) {
-        if (File(store.notesDir, note.meta.relPath).isFile) {
-            store.trash(note)
-        } else {
-            store.clearDraft(note.meta.id)
-        }
-        dao.deleteById(note.meta.id)
+    suspend fun trash(id: String) = withContext(Dispatchers.IO) {
+        val entity = dao.getById(id)
+        val note = if (entity != null) store.read(entity.relPath) else null
+        if (note != null) store.trash(note) else store.clearDraft(id)
+        dao.deleteById(id)
     }
 
     suspend fun listTrash(): List<TrashedNote> = withContext(Dispatchers.IO) {
