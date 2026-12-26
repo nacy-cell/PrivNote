@@ -1,5 +1,6 @@
 package com.privnote.app.core.data
 
+import com.privnote.app.core.ai.SemanticIndexManager
 import com.privnote.app.core.model.Note
 import com.privnote.app.core.model.SearchResult
 import com.privnote.app.core.model.TrashedNote
@@ -18,11 +19,18 @@ data class LoadedNote(
     val draftRecovered: Boolean,
 )
 
+data class SearchOutcome(
+    val keyword: List<SearchResult>,
+    val semantic: List<SearchResult>,
+    val semanticAvailable: Boolean,
+)
+
 @Singleton
 class NoteRepository @Inject constructor(
     private val store: FileNoteStore,
     private val dao: NoteDao,
     private val ftsDao: NoteFtsDao,
+    private val semanticIndex: SemanticIndexManager,
 ) {
     val notes: Flow<List<NoteEntity>> = dao.observeAll()
 
@@ -42,6 +50,7 @@ class NoteRepository @Inject constructor(
         val note = store.create(title = title, body = body, folder = folder, tags = tags)
         dao.upsert(note.meta.toEntity())
         indexNote(note)
+        semanticIndex.requestIndex(note.meta.id)
         note
     }
 
@@ -80,6 +89,7 @@ class NoteRepository @Inject constructor(
         store.clearDraft(saved.meta.id)
         dao.upsert(saved.meta.toEntity())
         indexNote(saved)
+        semanticIndex.requestIndex(saved.meta.id)
         saved
     }
 
@@ -103,6 +113,7 @@ class NoteRepository @Inject constructor(
         if (note != null) store.trash(note) else store.clearDraft(id)
         dao.deleteById(id)
         ftsDao.deleteByNoteId(id)
+        semanticIndex.requestRemove(id)
     }
 
     suspend fun listTrash(): List<TrashedNote> = withContext(Dispatchers.IO) {
@@ -113,6 +124,7 @@ class NoteRepository @Inject constructor(
         val restored = store.restore(trashPath) ?: throw IOException("无法恢复：$trashPath")
         dao.upsert(restored.meta.toEntity())
         indexNote(restored)
+        semanticIndex.requestIndex(restored.meta.id)
     }
 
     suspend fun deleteForever(trashPath: String) = withContext(Dispatchers.IO) {
@@ -143,6 +155,37 @@ class NoteRepository @Inject constructor(
                 titleMatched = terms.any { entity.title.contains(it, ignoreCase = true) },
             )
         }.sortedWith(compareByDescending<SearchResult> { it.titleMatched }.thenByDescending { it.updatedAt })
+    }
+
+    suspend fun searchAll(rawQuery: String): SearchOutcome = withContext(Dispatchers.IO) {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return@withContext SearchOutcome(emptyList(), emptyList(), semanticIndex.isAvailable())
+        val keyword = runCatching { search(query) }.getOrDefault(emptyList())
+        val semanticAvailable = semanticIndex.isAvailable()
+        val semantic = if (semanticAvailable) {
+            runCatching { buildSemanticResults(query) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        SearchOutcome(keyword = keyword, semantic = semantic, semanticAvailable = semanticAvailable)
+    }
+
+    private suspend fun buildSemanticResults(query: String): List<SearchResult> {
+        val hits = semanticIndex.search(query)
+        if (hits.isEmpty()) return emptyList()
+        return hits.mapNotNull { hit ->
+            val entity = dao.getById(hit.noteId) ?: return@mapNotNull null
+            SearchResult(
+                id = entity.id,
+                title = entity.title,
+                folder = entity.folder,
+                tags = entity.tags,
+                updatedAt = entity.updatedAt,
+                snippet = SnippetBuilder.build(hit.chunk.text, emptyList()),
+                highlightTerms = emptyList(),
+                titleMatched = false,
+            )
+        }
     }
 
     private suspend fun indexNote(note: Note) {

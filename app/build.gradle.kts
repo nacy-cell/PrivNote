@@ -33,8 +33,18 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    defaultConfig {
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
     buildFeatures {
         compose = true
+    }
+
+    androidResources {
+        noCompress += "onnx"
     }
 }
 
@@ -56,6 +66,7 @@ dependencies {
     implementation(libs.commonmark.ext.gfm.strikethrough)
     implementation(libs.commonmark.ext.task.list.items)
     implementation(libs.commonmark.ext.autolink)
+    implementation(libs.onnxruntime.android)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)

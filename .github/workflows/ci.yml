@@ -32,7 +32,7 @@ jobs:
           AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
           PERMS=$("$AAPT2" dump permissions "$APK" || true)
           echo "$PERMS"
-          if echo "$PERMS" | grep -q "INTERNET"; then
+          if echo "$PERMS" | grep -qE "INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE"; then
             echo "Network permission detected"
             exit 1
           fi

@@ -2,6 +2,7 @@ package com.privnote.app.di
 
 import android.content.Context
 import androidx.room.Room
+import com.privnote.app.core.data.ChunkDao
 import com.privnote.app.core.data.FileNoteStore
 import com.privnote.app.core.data.NoteDao
 import com.privnote.app.core.data.NoteFtsDao
@@ -33,4 +34,7 @@ object AppModule {
 
     @Provides
     fun provideNoteFtsDao(database: PrivNoteDatabase): NoteFtsDao = database.noteFtsDao()
+
+    @Provides
+    fun provideChunkDao(database: PrivNoteDatabase): ChunkDao = database.chunkDao()
 }

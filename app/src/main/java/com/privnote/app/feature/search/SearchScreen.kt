@@ -54,12 +54,10 @@ fun SearchRoute(
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
-    val results by viewModel.results.collectAsStateWithLifecycle()
-    val searching by viewModel.searching.collectAsStateWithLifecycle()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     SearchScreen(
         query = query,
-        results = results,
-        searching = searching,
+        state = state,
         onQueryChange = viewModel::onQueryChange,
         onBack = onBack,
         onOpenNote = onOpenNote,
@@ -70,8 +68,7 @@ fun SearchRoute(
 @Composable
 fun SearchScreen(
     query: String,
-    results: List<SearchResult>,
-    searching: Boolean,
+    state: SearchUiState,
     onQueryChange: (String) -> Unit,
     onBack: () -> Unit,
     onOpenNote: (String) -> Unit,
@@ -104,7 +101,7 @@ fun SearchScreen(
                             Box(contentAlignment = Alignment.CenterStart) {
                                 if (query.isEmpty()) {
                                     Text(
-                                        text = "搜索标题、标签或正文…",
+                                        text = "搜索或问一句自然语言…",
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -129,6 +126,7 @@ fun SearchScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            val hasResults = state.keyword.isNotEmpty() || state.semantic.isNotEmpty()
             when {
                 query.isBlank() -> {
                     Column(
@@ -137,22 +135,34 @@ fun SearchScreen(
                     ) {
                         Text(text = "搜索本地笔记", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "支持中文分词，多个关键词用空格分隔",
+                            text = "支持关键词与 AI 语义检索，全部在本机完成",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                searching && results.isEmpty() -> {
+                state.searching && !hasResults -> {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 }
-                results.isEmpty() -> {
-                    Text(
-                        text = "没有找到相关笔记",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                !hasResults -> {
+                    Column(
                         modifier = Modifier.align(Alignment.Center),
-                    )
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "没有找到相关笔记",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (!state.semanticAvailable) {
+                            Spacer(Modifier.padding(4.dp))
+                            Text(
+                                text = "AI 语义检索在当前设备不可用",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
                 else -> {
                     LazyColumn(
@@ -160,14 +170,46 @@ fun SearchScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(results, key = { it.id }) { result ->
-                            SearchResultCard(result = result, onClick = { onOpenNote(result.id) })
+                        if (state.semantic.isNotEmpty()) {
+                            item(key = "header-semantic") {
+                                SectionHeader(title = "AI 语义匹配")
+                            }
+                            items(state.semantic, key = { "semantic-${it.id}" }) { result ->
+                                SearchResultCard(result = result, onClick = { onOpenNote(result.id) })
+                            }
+                        }
+                        if (state.keyword.isNotEmpty()) {
+                            item(key = "header-keyword") {
+                                SectionHeader(title = "关键词匹配（${state.keyword.size}）")
+                            }
+                            items(state.keyword, key = { "keyword-${it.id}" }) { result ->
+                                SearchResultCard(result = result, onClick = { onOpenNote(result.id) })
+                            }
+                        }
+                        if (!state.semanticAvailable) {
+                            item(key = "semantic-unavailable") {
+                                Text(
+                                    text = "AI 语义检索不可用（低内存设备或模型未加载），当前仅显示关键词结果",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 4.dp),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

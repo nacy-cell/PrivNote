@@ -1,0 +1,4 @@
+bge-small-zh-v1.5
+Model: BAAI/bge-small-zh-v1.5 (https://huggingface.co/BAAI/bge-small-zh-v1.5)
+ONNX export: Xenova/bge-small-zh-v1.5 onnx/model_quantized.onnx (https://huggingface.co/Xenova/bge-small-zh-v1.5)
+License: MIT

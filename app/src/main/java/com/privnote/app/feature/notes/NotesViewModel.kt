@@ -2,6 +2,7 @@ package com.privnote.app.feature.notes
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.privnote.app.core.ai.SemanticIndexManager
 import com.privnote.app.core.data.NoteEntity
 import com.privnote.app.core.data.NoteRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -31,6 +32,7 @@ data class NotesUiState(
 @HiltViewModel
 class NotesViewModel @Inject constructor(
     private val repository: NoteRepository,
+    private val semanticIndex: SemanticIndexManager,
 ) : ViewModel() {
     private val filter = MutableStateFlow<NoteFilter>(NoteFilter.All)
 
@@ -58,7 +60,10 @@ class NotesViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NotesUiState())
 
     init {
-        viewModelScope.launch { runCatching { repository.syncFromDisk() } }
+        viewModelScope.launch {
+            runCatching { repository.syncFromDisk() }
+            runCatching { semanticIndex.syncAll() }
+        }
     }
 
     fun setFilter(value: NoteFilter) {
