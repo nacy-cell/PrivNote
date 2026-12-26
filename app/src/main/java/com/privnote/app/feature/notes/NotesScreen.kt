@@ -1,5 +1,7 @@
 package com.privnote.app.feature.notes
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,12 +19,17 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -31,10 +38,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +57,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privnote.app.core.data.NoteEntity
 import com.privnote.app.ui.util.formatTimestamp
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun NotesRoute(
@@ -53,14 +68,35 @@ fun NotesRoute(
     viewModel: NotesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(message) {
+        val current = message
+        if (current != null) {
+            snackbarHostState.showSnackbar(current)
+            viewModel.consumeMessage()
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importFrom(uri)
+    }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) viewModel.exportTo(uri)
+    }
     NotesScreen(
         state = state,
+        snackbarHostState = snackbarHostState,
         onFilterChange = viewModel::setFilter,
         onCreateNote = { viewModel.createNote(onOpenNote) },
         onOpenNote = onOpenNote,
         onTogglePinned = { note -> viewModel.togglePinned(note.id, note.pinned) },
         onOpenSearch = onOpenSearch,
         onOpenTrash = onOpenTrash,
+        onImport = { importLauncher.launch(arrayOf("text/*", "application/zip", "application/octet-stream")) },
+        onExport = {
+            val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+            exportLauncher.launch("privnote-backup-$stamp.zip")
+        },
     )
 }
 
@@ -68,13 +104,17 @@ fun NotesRoute(
 @Composable
 fun NotesScreen(
     state: NotesUiState,
+    snackbarHostState: SnackbarHostState,
     onFilterChange: (NoteFilter) -> Unit,
     onCreateNote: () -> Unit,
     onOpenNote: (String) -> Unit,
     onTogglePinned: (NoteEntity) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenTrash: () -> Unit,
+    onImport: () -> Unit,
+    onExport: () -> Unit,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -83,12 +123,41 @@ fun NotesScreen(
                     IconButton(onClick = onOpenSearch) {
                         Icon(imageVector = Icons.Filled.Search, contentDescription = "搜索")
                     }
-                    IconButton(onClick = onOpenTrash) {
-                        Icon(imageVector = Icons.Outlined.Delete, contentDescription = "回收站")
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(imageVector = Icons.Filled.MoreVert, contentDescription = "更多")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("导入笔记（.md / .zip）") },
+                                leadingIcon = { Icon(imageVector = Icons.Filled.FileDownload, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onImport()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("导出全部为 Zip") },
+                                leadingIcon = { Icon(imageVector = Icons.Filled.FileUpload, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onExport()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("回收站") },
+                                leadingIcon = { Icon(imageVector = Icons.Outlined.Delete, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onOpenTrash()
+                                },
+                            )
+                        }
                     }
                 },
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = onCreateNote,
@@ -246,9 +315,10 @@ private fun EmptyNotes() {
             Text(text = "还没有笔记", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "点击右下角「新建笔记」开始记录",
+                text = "点击右下角「新建笔记」开始记录，或从右上角导入已有 Markdown",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 32.dp),
             )
         }
     }

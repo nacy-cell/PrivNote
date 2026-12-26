@@ -32,6 +32,8 @@ class NoteRepository @Inject constructor(
     private val ftsDao: NoteFtsDao,
     private val semanticIndex: SemanticIndexManager,
 ) {
+    private val archive = NoteArchive(store)
+
     val notes: Flow<List<NoteEntity>> = dao.observeAll()
 
     suspend fun syncFromDisk() = withContext(Dispatchers.IO) {
@@ -133,6 +135,20 @@ class NoteRepository @Inject constructor(
 
     suspend fun emptyTrash() = withContext(Dispatchers.IO) {
         store.emptyTrash()
+    }
+
+    suspend fun exportAllZip(): ByteArray = withContext(Dispatchers.IO) {
+        archive.exportZip(store.scan())
+    }
+
+    suspend fun importArchive(bytes: ByteArray, folder: String = ""): ArchiveImportResult = withContext(Dispatchers.IO) {
+        val result = archive.import(bytes, folder)
+        for (note in result.notes) {
+            dao.upsert(note.meta.toEntity())
+            indexNote(note)
+            semanticIndex.requestIndex(note.meta.id)
+        }
+        result
     }
 
     suspend fun search(rawQuery: String, limit: Int = 50): List<SearchResult> = withContext(Dispatchers.IO) {
