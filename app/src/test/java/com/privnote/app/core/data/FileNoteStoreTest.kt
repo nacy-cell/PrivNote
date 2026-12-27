@@ -176,4 +176,19 @@ class FileNoteStoreTest {
         val saved = store.save(note.copy(content = "x"))
         assertEquals("工作/会议", saved.meta.folder)
     }
+
+    @Test
+    fun readKeepsFolderWhenRootPathIsNotCanonical() {
+        val parent = File(temp.root, "parent")
+        File(parent, "inner").mkdirs()
+        val store = FileNoteStore(File(parent, "inner/../files"))
+        val created = store.create(title = "路径", body = "内容")
+        val read = store.read(created.meta.relPath)!!
+        assertEquals("", read.meta.folder)
+        assertEquals("路径.md", read.meta.fileName)
+        assertEquals(created.meta.id, read.meta.id)
+        val trashed = store.trash(read)
+        assertTrue(trashed.trashPath.isNotBlank())
+        assertTrue(store.scan().isEmpty())
+    }
 }

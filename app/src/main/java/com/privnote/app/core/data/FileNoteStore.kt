@@ -10,13 +10,14 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-class FileNoteStore(val root: File) {
-    val notesDir = File(root, "notes")
-    val trashDir = File(root, "trash")
-    val draftsDir = File(root, "drafts")
-    val attachmentsDir = File(root, "attachments")
-    val historyDir = File(root, "history")
-    val templatesDir = File(root, "templates")
+class FileNoteStore(root: File) {
+    val root: File = root.canonicalFile
+    val notesDir = File(this.root, "notes")
+    val trashDir = File(this.root, "trash")
+    val draftsDir = File(this.root, "drafts")
+    val attachmentsDir = File(this.root, "attachments")
+    val historyDir = File(this.root, "history")
+    val templatesDir = File(this.root, "templates")
 
     init {
         listOf(notesDir, trashDir, draftsDir, attachmentsDir, historyDir, templatesDir).forEach { it.mkdirs() }
@@ -205,15 +206,21 @@ class FileNoteStore(val root: File) {
 
     private fun readFile(file: File, baseDir: File): Note? {
         if (!file.isFile) return null
-        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+        val canonicalBase = runCatching { baseDir.canonicalFile }.getOrNull() ?: return null
+        val canonicalFile = runCatching { file.canonicalFile }.getOrNull() ?: return null
+        if (canonicalFile == canonicalBase) return null
+        val relPath = canonicalFile.relativeTo(canonicalBase).invariantSeparatorsPath
+        if (relPath.startsWith("..")) return null
+        val raw = runCatching { canonicalFile.readText(Charsets.UTF_8) }.getOrNull() ?: return null
         val parsed = FrontMatterCodec.parse(raw)
         val front = parsed.frontMatter
-        val relPath = file.relativeTo(baseDir).invariantSeparatorsPath
-        val folder = file.parentFile?.relativeTo(baseDir)?.invariantSeparatorsPath?.let { if (it == ".") "" else it } ?: ""
+        val folder = canonicalFile.parentFile?.relativeTo(canonicalBase)?.invariantSeparatorsPath
+            ?.let { if (it == "." || it == "") "" else it }
+            ?: ""
         val title = front?.title?.takeIf { it.isNotBlank() }
-            ?: NoteText.fallbackTitle(parsed.body, file.name)
+            ?: NoteText.fallbackTitle(parsed.body, canonicalFile.name)
         val id = front?.id?.takeIf { it.isNotBlank() } ?: Ids.idForPath(relPath)
-        val updatedAt = file.lastModified()
+        val updatedAt = canonicalFile.lastModified()
         val meta = NoteMeta(
             id = id,
             title = title,
@@ -224,7 +231,7 @@ class FileNoteStore(val root: File) {
             updatedAt = updatedAt,
             excerpt = NoteText.excerpt(parsed.body),
             wordCount = NoteText.wordCount(parsed.body),
-            fileName = file.name,
+            fileName = canonicalFile.name,
             contentHash = NoteText.hash(parsed.body),
         )
         return Note(meta, parsed.body)
