@@ -79,9 +79,8 @@ class NoteRepository @Inject constructor(
 
     suspend fun save(note: Note): Note = withContext(Dispatchers.IO) {
         val cleanFolder = FileNames.sanitizeFolder(note.meta.folder)
-        val desiredFileName = FileNames.fileNameFor(note.meta.title)
         val needsRelocate = cleanFolder != note.meta.folder ||
-            desiredFileName != note.meta.fileName ||
+            !FileNames.isNameForTitle(note.meta.fileName, note.meta.title) ||
             !File(store.notesDir, note.meta.relPath).isFile
         val saved = if (needsRelocate) {
             store.relocate(note, cleanFolder, note.meta.title)

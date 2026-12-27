@@ -98,6 +98,45 @@ class FileNoteStoreTest {
     }
 
     @Test
+    fun relocateKeepsCollisionSuffixWhenTitleUnchanged() {
+        val store = store()
+        store.create(title = "笔记", body = "one")
+        val second = store.create(title = "笔记", body = "two")
+        assertEquals("笔记 2.md", second.meta.fileName)
+        val saved = store.relocate(second.copy(content = "updated"), newFolder = "", newTitle = "笔记")
+        assertEquals("笔记 2.md", saved.meta.fileName)
+        assertTrue(File(store.notesDir, "笔记 2.md").isFile)
+        assertFalse(File(store.notesDir, "笔记 3.md").exists())
+        assertEquals("updated", store.read(saved.meta.relPath)!!.content)
+        assertEquals(2, store.scan().size)
+    }
+
+    @Test
+    fun relocateRenamesWhenTitleChanges() {
+        val store = store()
+        val first = store.create(title = "笔记", body = "one")
+        store.create(title = "笔记", body = "two")
+        val renamed = store.relocate(first.copy(content = "changed"), newFolder = "", newTitle = "会议")
+        assertEquals("会议.md", renamed.meta.fileName)
+        assertTrue(File(store.notesDir, "会议.md").isFile)
+        assertFalse(File(store.notesDir, "笔记.md").exists())
+    }
+
+    @Test
+    fun relocateMovesNoteIntoFolderKeepingItsFileName() {
+        val store = store()
+        val note = store.create(title = "A", body = "root")
+        val moved = store.relocate(note, newFolder = "工作", newTitle = "A")
+        assertEquals("工作", moved.meta.folder)
+        assertEquals("A.md", moved.meta.fileName)
+        assertTrue(File(store.notesDir, "工作/A.md").isFile)
+        store.create(title = "A", body = "in folder", folder = "工作")
+        val another = store.create(title = "A", body = "second root")
+        val movedAgain = store.relocate(another, newFolder = "工作", newTitle = "A")
+        assertEquals("A 3.md", movedAgain.meta.fileName)
+    }
+
+    @Test
     fun trashRestoreAndDelete() {
         val store = store()
         val note = store.create(title = "回收测试", body = "内容", folder = "资料", tags = listOf("t"))

@@ -86,6 +86,13 @@ fun EditorRoute(
             viewModel.dismissDraftRecovered()
         }
     }
+    LaunchedEffect(state.message) {
+        val current = state.message
+        if (current != null) {
+            snackbarHostState.showSnackbar(current)
+            viewModel.dismissMessage()
+        }
+    }
     BackHandler {
         viewModel.flush()
         onBack()

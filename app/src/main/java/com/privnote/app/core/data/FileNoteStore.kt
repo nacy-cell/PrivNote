@@ -92,9 +92,13 @@ class FileNoteStore(root: File) {
         val cleanTitle = newTitle.ifBlank { DEFAULT_TITLE }
         val cleanFolder = FileNames.sanitizeFolder(newFolder)
         val destDir = dirFor(notesDir, cleanFolder)
-        val desired = FileNames.fileNameFor(cleanTitle)
-        val samePlace = cleanFolder == note.meta.folder && desired == note.meta.fileName
-        val destName = if (samePlace) desired else FileNames.uniqueFileName(destDir, desired)
+        val desired = if (FileNames.isNameForTitle(note.meta.fileName, cleanTitle)) {
+            note.meta.fileName
+        } else {
+            FileNames.fileNameFor(cleanTitle)
+        }
+        val sameDir = src.parentFile?.canonicalFile == destDir.canonicalFile
+        val destName = if (sameDir && desired == src.name) desired else FileNames.uniqueFileName(destDir, desired)
         val newMeta = note.meta.copy(
             title = cleanTitle,
             folder = cleanFolder,

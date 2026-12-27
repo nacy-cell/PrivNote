@@ -3,6 +3,7 @@ package com.privnote.app.feature.editor
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.privnote.app.core.data.FileNames
 import com.privnote.app.core.data.FileNoteStore
 import com.privnote.app.core.data.NoteRepository
 import com.privnote.app.core.model.Note
@@ -37,6 +38,7 @@ data class EditorUiState(
     val words: Int = 0,
     val saved: Boolean = true,
     val draftRecovered: Boolean = false,
+    val message: String? = null,
 )
 
 @HiltViewModel
@@ -52,6 +54,7 @@ class EditorViewModel @Inject constructor(
     private var note: Note? = null
     private var draftJob: Job? = null
     private var saveJob: Job? = null
+    private var deleting = false
 
     init {
         viewModelScope.launch {
@@ -77,11 +80,13 @@ class EditorViewModel @Inject constructor(
     }
 
     fun onTitleChange(value: String) {
+        if (value == _state.value.title) return
         _state.update { it.copy(title = value, saved = false) }
         scheduleSave()
     }
 
     fun onContentChange(value: String) {
+        if (value == _state.value.content) return
         _state.update { it.copy(content = value, words = NoteText.wordCount(value), saved = false) }
         scheduleSave()
     }
@@ -123,18 +128,32 @@ class EditorViewModel @Inject constructor(
 
     fun delete() {
         viewModelScope.launch {
+            if (deleting) return@launch
             persist()
-            repository.trash(noteId)
-            _state.update { it.copy(deleted = true) }
+            deleting = true
+            draftJob?.cancel()
+            saveJob?.cancel()
+            val result = runCatching { repository.trash(noteId) }
+            if (result.isSuccess) {
+                _state.update { it.copy(deleted = true) }
+            } else {
+                deleting = false
+                _state.update { it.copy(message = result.exceptionOrNull()?.message ?: "删除失败") }
+            }
         }
     }
 
+    fun dismissMessage() {
+        _state.update { it.copy(message = null) }
+    }
+
     fun flush() {
-        if (note == null || !hasUnsavedChanges()) return
+        if (deleting || note == null || !hasUnsavedChanges()) return
         persistScope.launch { persist() }
     }
 
     private fun scheduleSave() {
+        if (deleting) return
         draftJob?.cancel()
         draftJob = viewModelScope.launch {
             delay(250)
@@ -153,23 +172,24 @@ class EditorViewModel @Inject constructor(
         return current.content != s.content ||
             current.meta.title != s.title.ifBlank { FileNoteStore.DEFAULT_TITLE } ||
             current.meta.tags != s.tags ||
-            current.meta.folder != s.folder ||
+            current.meta.folder != FileNames.sanitizeFolder(s.folder) ||
             current.meta.pinned != s.pinned
     }
 
     private suspend fun persist() {
         saveMutex.withLock {
+            if (deleting) return
             val current = note ?: return
+            draftJob?.cancel()
             if (!hasUnsavedChanges()) {
                 _state.update { it.copy(saved = true) }
                 return
             }
-            draftJob?.cancel()
             val snapshot = _state.value
             val updated = current.copy(
                 meta = current.meta.copy(
                     title = snapshot.title.ifBlank { FileNoteStore.DEFAULT_TITLE },
-                    folder = snapshot.folder,
+                    folder = FileNames.sanitizeFolder(snapshot.folder),
                     tags = snapshot.tags,
                     pinned = snapshot.pinned,
                 ),
@@ -178,7 +198,12 @@ class EditorViewModel @Inject constructor(
             val saved = runCatching { repository.save(updated) }.getOrNull() ?: return
             note = saved
             val unsaved = hasUnsavedChanges()
-            _state.update { it.copy(saved = !unsaved) }
+            _state.update { state ->
+                state.copy(
+                    saved = !unsaved,
+                    folder = if (state.folder == snapshot.folder) saved.meta.folder else state.folder,
+                )
+            }
         }
     }
 }
