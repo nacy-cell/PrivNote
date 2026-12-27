@@ -230,4 +230,37 @@ class FileNoteStoreTest {
         assertTrue(trashed.trashPath.isNotBlank())
         assertTrue(store.scan().isEmpty())
     }
+
+    @Test
+    fun foldersCanBeListedCreatedRenamedAndDeleted() {
+        val store = store()
+        assertTrue(store.listFolders().isEmpty())
+        assertEquals("工作/会议", store.createFolder("工作/会议"))
+        val note = store.create(title = "周报", body = "内容", folder = "工作")
+        assertEquals(listOf("工作", "工作/会议"), store.listFolders())
+        store.createFolder("归档")
+        val collision = runCatching { store.renameFolder("工作", "归档") }
+        assertTrue(collision.isFailure)
+        assertEquals("项目", store.renameFolder("工作", "项目"))
+        assertEquals(listOf("归档", "项目", "项目/会议"), store.listFolders())
+        val moved = store.scan().single()
+        assertEquals("项目", moved.meta.folder)
+        assertEquals("周报", moved.meta.title)
+        assertEquals("内容", moved.content)
+        assertEquals(note.meta.id, moved.meta.id)
+        store.deleteFolder("项目")
+        assertTrue(store.listFolders().none { it.startsWith("项目") })
+        assertTrue(store.scan().isEmpty())
+        store.deleteFolder("归档")
+        assertTrue(store.listFolders().isEmpty())
+    }
+
+    @Test
+    fun inMemoryFolderNamesAreSanitized() {
+        val store = store()
+        assertEquals("a b/c", store.createFolder(" a:b / c "))
+        assertTrue(File(store.notesDir, "a b/c").isDirectory)
+        assertTrue(runCatching { store.createFolder("///") }.isFailure)
+        assertTrue(runCatching { store.renameFolder("a b/c", "  ") }.isFailure)
+    }
 }

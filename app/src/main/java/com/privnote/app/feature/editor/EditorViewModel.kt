@@ -138,6 +138,13 @@ class EditorViewModel @Inject constructor(
         scheduleSave()
     }
 
+    fun createFolder(path: String) {
+        viewModelScope.launch {
+            runCatching { repository.createFolder(path) }
+                .onFailure { _state.update { it.copy(message = it.message ?: "无法创建文件夹") } }
+        }
+    }
+
     fun setTags(raw: String) {
         val tags = raw.split(',', '，', ' ', '\n')
             .map { it.trim().trimStart('#') }

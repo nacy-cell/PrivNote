@@ -89,12 +89,22 @@ class NoteRepository @Inject constructor(
     }
 
     suspend fun save(note: Note): Note = withContext(Dispatchers.IO) {
+        val entity = dao.getById(note.meta.id)
+        val storedFolder = entity?.folder ?: note.meta.folder
+        val storedFileName = entity?.fileName ?: note.meta.fileName
+        val storedRelPath = entity?.relPath ?: note.meta.relPath
         val cleanFolder = FileNames.sanitizeFolder(note.meta.folder)
-        val needsRelocate = cleanFolder != note.meta.folder ||
-            !FileNames.isNameForTitle(note.meta.fileName, note.meta.title) ||
-            !File(store.notesDir, note.meta.relPath).isFile
+        val needsRelocate = cleanFolder != storedFolder ||
+            !FileNames.isNameForTitle(storedFileName, note.meta.title) ||
+            !File(store.notesDir, storedRelPath).isFile
         val saved = if (needsRelocate) {
-            store.relocate(note, cleanFolder, note.meta.title)
+            val storedNote = note.copy(
+                meta = note.meta.copy(
+                    folder = storedFolder,
+                    fileName = storedFileName,
+                ),
+            )
+            store.relocate(storedNote, cleanFolder, note.meta.title)
         } else {
             store.save(note)
         }
@@ -115,19 +125,67 @@ class NoteRepository @Inject constructor(
     }
 
     suspend fun setPinned(id: String, pinned: Boolean) = withContext(Dispatchers.IO) {
-        val note = load(id) ?: return@withContext
+        val entity = dao.getById(id) ?: return@withContext
+        val note = store.read(entity.relPath) ?: return@withContext
         val saved = store.save(note.copy(meta = note.meta.copy(pinned = pinned)))
+        store.clearDraft(saved.meta.id)
         dao.upsert(saved.meta.toEntity())
+    }
+
+    suspend fun moveToFolder(id: String, folder: String) = withContext(Dispatchers.IO) {
+        val entity = dao.getById(id) ?: return@withContext
+        val note = store.read(entity.relPath) ?: return@withContext
+        val clean = FileNames.sanitizeFolder(folder)
+        if (clean == note.meta.folder) return@withContext
+        val moved = store.relocate(note, clean, note.meta.title)
+        dao.upsert(moved.meta.toEntity())
+        semanticIndex.requestIndex(moved.meta.id)
+        refreshFolders()
+    }
+
+    suspend fun createFolder(folder: String): String = withContext(Dispatchers.IO) {
+        val clean = store.createFolder(folder)
+        refreshFolders()
+        clean
+    }
+
+    suspend fun renameFolder(folder: String, newName: String): String = withContext(Dispatchers.IO) {
+        val target = store.renameFolder(folder, newName)
+        syncFromDisk()
+        target
+    }
+
+    suspend fun deleteFolder(folder: String): Int = withContext(Dispatchers.IO) {
+        val clean = FileNames.sanitizeFolder(folder)
+        if (clean.isEmpty()) return@withContext 0
+        val targets = store.scan().filter { it.meta.folder == clean || it.meta.folder.startsWith("$clean/") }
+        for (note in targets) {
+            trashNote(note)
+        }
+        store.deleteFolder(clean)
+        refreshFolders()
+        targets.size
     }
 
     suspend fun trash(id: String) = withContext(Dispatchers.IO) {
         val entity = dao.getById(id)
         val note = if (entity != null) store.read(entity.relPath) else null
-        if (note != null) store.trash(note) else store.clearDraft(id)
-        dao.deleteById(id)
-        ftsDao.deleteByNoteId(id)
-        semanticIndex.requestRemove(id)
+        if (note != null) {
+            trashNote(note)
+        } else {
+            store.clearDraft(id)
+            dao.deleteById(id)
+            ftsDao.deleteByNoteId(id)
+            semanticIndex.requestRemove(id)
+        }
         refreshFolders()
+    }
+
+    private suspend fun trashNote(note: Note) {
+        store.trash(note)
+        dao.deleteById(note.meta.id)
+        ftsDao.deleteByNoteId(note.meta.id)
+        semanticIndex.requestRemove(note.meta.id)
     }
 
     suspend fun listTrash(): List<TrashedNote> = withContext(Dispatchers.IO) {

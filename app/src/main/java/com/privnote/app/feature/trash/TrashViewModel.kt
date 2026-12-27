@@ -37,14 +37,14 @@ class TrashViewModel @Inject constructor(
 
     fun deleteForever(item: TrashedNote) {
         viewModelScope.launch {
-            repository.deleteForever(item.trashPath)
+            runCatching { repository.deleteForever(item.trashPath) }
             refresh()
         }
     }
 
     fun emptyTrash() {
         viewModelScope.launch {
-            repository.emptyTrash()
+            runCatching { repository.emptyTrash() }
             refresh()
         }
     }

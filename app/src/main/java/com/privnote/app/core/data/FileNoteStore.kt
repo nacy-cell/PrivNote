@@ -42,6 +42,37 @@ class FileNoteStore(root: File) {
             .toList()
     }
 
+    fun createFolder(folder: String): String {
+        val clean = FileNames.sanitizeFolder(folder)
+        if (clean.isEmpty()) throw IOException("文件夹名称无效")
+        dirFor(notesDir, clean)
+        return clean
+    }
+
+    fun renameFolder(folder: String, newName: String): String {
+        val clean = FileNames.sanitizeFolder(folder)
+        if (clean.isEmpty()) throw IOException("文件夹不存在")
+        if (newName.isBlank()) throw IOException("文件夹名称无效")
+        val segment = FileNames.sanitizeSegment(newName)
+        val parent = clean.substringBeforeLast('/', "")
+        val target = if (parent.isEmpty()) segment else "$parent/$segment"
+        if (target == clean) return clean
+        val src = resolveInside(notesDir, clean)?.takeIf { it.isDirectory }
+            ?: throw IOException("文件夹不存在")
+        val dest = resolveInside(notesDir, target) ?: throw IOException("文件夹名称无效")
+        if (dest.exists()) throw IOException("已存在同名文件夹")
+        dest.parentFile?.mkdirs()
+        moveFile(src, dest)
+        return target
+    }
+
+    fun deleteFolder(folder: String) {
+        val clean = FileNames.sanitizeFolder(folder)
+        if (clean.isEmpty()) return
+        val dir = resolveInside(notesDir, clean) ?: return
+        if (dir.isDirectory) dir.deleteRecursively()
+    }
+
     fun read(relPath: String): Note? {
         val file = resolveInside(notesDir, relPath) ?: return null
         return readFile(file, notesDir)

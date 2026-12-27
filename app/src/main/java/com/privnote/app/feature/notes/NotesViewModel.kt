@@ -30,6 +30,7 @@ sealed interface NoteFilter {
 data class NotesUiState(
     val notes: List<NoteEntity> = emptyList(),
     val folders: List<String> = emptyList(),
+    val folderCounts: Map<String, Int> = emptyMap(),
     val tags: List<String> = emptyList(),
     val filter: NoteFilter = NoteFilter.All,
     val loading: Boolean = true,
@@ -46,28 +47,38 @@ class NotesViewModel @Inject constructor(
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
-    val uiState: StateFlow<NotesUiState> = combine(repository.notes, filter) { notes, selected ->
-        val folders = notes.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
-        val tags = notes.flatMap { it.tags }.distinct().sorted()
-        val effective = when (selected) {
-            is NoteFilter.Folder -> if (selected.path in folders) selected else NoteFilter.All
-            is NoteFilter.Tag -> if (selected.name in tags) selected else NoteFilter.All
-            else -> selected
-        }
-        val visible = when (effective) {
-            NoteFilter.All -> notes
-            NoteFilter.Pinned -> notes.filter { it.pinned }
-            is NoteFilter.Folder -> notes.filter { it.folder == effective.path }
-            is NoteFilter.Tag -> notes.filter { it.tags.contains(effective.name) }
-        }
-        NotesUiState(
-            notes = visible,
-            folders = folders,
-            tags = tags,
-            filter = effective,
-            loading = false,
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NotesUiState())
+    val uiState: StateFlow<NotesUiState> =
+        combine(repository.notes, repository.folders, filter) { notes, folders, selected ->
+            val tags = notes.flatMap { it.tags }.distinct().sorted()
+            val effective = when (selected) {
+                is NoteFilter.Folder -> if (selected.path in folders) selected else NoteFilter.All
+                is NoteFilter.Tag -> if (selected.name in tags) selected else NoteFilter.All
+                else -> selected
+            }
+            val visible = when (effective) {
+                NoteFilter.All -> notes
+                NoteFilter.Pinned -> notes.filter { it.pinned }
+                is NoteFilter.Folder -> notes.filter { it.folder == effective.path }
+                is NoteFilter.Tag -> notes.filter { it.tags.contains(effective.name) }
+            }
+            val counts = mutableMapOf<String, Int>()
+            for (note in notes) {
+                if (note.folder.isEmpty()) continue
+                var prefix = ""
+                for (segment in note.folder.split('/')) {
+                    prefix = if (prefix.isEmpty()) segment else "$prefix/$segment"
+                    counts[prefix] = (counts[prefix] ?: 0) + 1
+                }
+            }
+            NotesUiState(
+                notes = visible,
+                folders = folders,
+                folderCounts = counts,
+                tags = tags,
+                filter = effective,
+                loading = false,
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NotesUiState())
 
     init {
         viewModelScope.launch {
@@ -81,14 +92,90 @@ class NotesViewModel @Inject constructor(
     }
 
     fun togglePinned(id: String, pinned: Boolean) {
-        viewModelScope.launch { repository.setPinned(id, !pinned) }
+        viewModelScope.launch {
+            runCatching { repository.setPinned(id, !pinned) }
+                .onFailure { _message.value = it.message ?: "操作失败" }
+        }
+    }
+
+    fun moveNote(id: String, folder: String) {
+        viewModelScope.launch {
+            runCatching { repository.moveToFolder(id, folder) }
+                .onSuccess {
+                    _message.value = if (folder.isBlank()) "已移动到根目录" else "已移动到 $folder"
+                }
+                .onFailure { _message.value = it.message ?: "移动失败" }
+        }
+    }
+
+    fun deleteNote(id: String) {
+        viewModelScope.launch {
+            runCatching { repository.trash(id) }
+                .onSuccess { _message.value = "已移入回收站" }
+                .onFailure { _message.value = it.message ?: "删除失败" }
+        }
+    }
+
+    fun createFolder(path: String, onResult: (String?) -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { repository.createFolder(path) }
+                .onSuccess {
+                    _message.value = "已创建文件夹 $it"
+                    onResult(it)
+                }
+                .onFailure {
+                    _message.value = it.message ?: "无法创建文件夹"
+                    onResult(null)
+                }
+        }
+    }
+
+    fun renameFolder(path: String, newName: String) {
+        viewModelScope.launch {
+            runCatching { repository.renameFolder(path, newName) }
+                .onSuccess { target ->
+                    _message.value = "已重命名为 ${target.substringAfterLast('/')}"
+                    val selected = filter.value
+                    if (selected is NoteFilter.Folder) {
+                        val old = selected.path
+                        val updated = when {
+                            old == path -> target
+                            old.startsWith("$path/") -> target + old.removePrefix(path)
+                            else -> null
+                        }
+                        if (updated != null) filter.value = NoteFilter.Folder(updated)
+                    }
+                }
+                .onFailure { _message.value = it.message ?: "重命名失败" }
+        }
+    }
+
+    fun deleteFolder(path: String) {
+        viewModelScope.launch {
+            runCatching { repository.deleteFolder(path) }
+                .onSuccess { count ->
+                    _message.value = if (count > 0) {
+                        "已删除文件夹，$count 篇笔记已移入回收站"
+                    } else {
+                        "已删除文件夹"
+                    }
+                    val selected = filter.value
+                    if (selected is NoteFilter.Folder &&
+                        (selected.path == path || selected.path.startsWith("$path/"))
+                    ) {
+                        filter.value = NoteFilter.All
+                    }
+                }
+                .onFailure { _message.value = it.message ?: "删除文件夹失败" }
+        }
     }
 
     fun createNote(onCreated: (String) -> Unit) {
         val folder = (uiState.value.filter as? NoteFilter.Folder)?.path.orEmpty()
         viewModelScope.launch {
-            val note = repository.create(folder = folder)
-            onCreated(note.meta.id)
+            runCatching { repository.create(folder = folder) }
+                .onSuccess { onCreated(it.meta.id) }
+                .onFailure { _message.value = it.message ?: "无法创建笔记" }
         }
     }
 

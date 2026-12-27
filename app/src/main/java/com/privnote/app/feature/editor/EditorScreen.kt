@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privnote.app.core.markdown.MarkdownView
+import com.privnote.app.ui.components.FolderPickerDialog
 import java.io.File
 
 @Composable
@@ -116,6 +117,7 @@ fun EditorRoute(
         onToggleTask = viewModel::toggleTask,
         onSetPinned = viewModel::setPinned,
         onSetFolder = viewModel::setFolder,
+        onCreateFolder = viewModel::createFolder,
         onSetTags = viewModel::setTags,
         onDelete = viewModel::delete,
     )
@@ -133,6 +135,7 @@ fun EditorScreen(
     onToggleTask: (Int) -> Unit,
     onSetPinned: (Boolean) -> Unit,
     onSetFolder: (String) -> Unit,
+    onCreateFolder: (String) -> Unit,
     onSetTags: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -370,29 +373,16 @@ fun EditorScreen(
     }
 
     if (showFolderDialog) {
-        var folderText by remember { mutableStateOf(state.folder) }
-        AlertDialog(
-            onDismissRequest = { showFolderDialog = false },
-            title = { Text("移动到文件夹") },
-            text = {
-                OutlinedTextField(
-                    value = folderText,
-                    onValueChange = { folderText = it },
-                    label = { Text("文件夹路径（留空为根目录）") },
-                    singleLine = true,
-                )
+        FolderPickerDialog(
+            title = "移动到文件夹",
+            folders = state.folders,
+            currentFolder = state.folder,
+            onConfirm = { folder ->
+                onSetFolder(folder)
+                showFolderDialog = false
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onSetFolder(folderText.trim())
-                        showFolderDialog = false
-                    },
-                ) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showFolderDialog = false }) { Text("取消") }
-            },
+            onCreateFolder = onCreateFolder,
+            onDismiss = { showFolderDialog = false },
         )
     }
 
