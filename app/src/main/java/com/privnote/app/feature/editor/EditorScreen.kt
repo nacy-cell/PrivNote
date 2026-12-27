@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FormatBold
@@ -58,6 +61,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privnote.app.core.markdown.MarkdownView
+import java.io.File
 
 @Composable
 fun EditorRoute(
@@ -106,7 +112,8 @@ fun EditorRoute(
         },
         onTitleChange = viewModel::onTitleChange,
         onContentChange = viewModel::onContentChange,
-        onCycleMode = viewModel::cycleMode,
+        onSetMode = viewModel::setMode,
+        onToggleTask = viewModel::toggleTask,
         onSetPinned = viewModel::setPinned,
         onSetFolder = viewModel::setFolder,
         onSetTags = viewModel::setTags,
@@ -122,7 +129,8 @@ fun EditorScreen(
     onBack: () -> Unit,
     onTitleChange: (String) -> Unit,
     onContentChange: (String) -> Unit,
-    onCycleMode: () -> Unit,
+    onSetMode: (EditorMode) -> Unit,
+    onToggleTask: (Int) -> Unit,
     onSetPinned: (Boolean) -> Unit,
     onSetFolder: (String) -> Unit,
     onSetTags: (String) -> Unit,
@@ -149,26 +157,76 @@ fun EditorScreen(
 
     var contentField by remember { mutableStateOf(TextFieldValue(state.content)) }
     var menuOpen by remember { mutableStateOf(false) }
+    var modeMenuOpen by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
     var showTagsDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.content) {
+        if (state.content != contentField.text) {
+            val start = contentField.selection.start.coerceIn(0, state.content.length)
+            val end = contentField.selection.end.coerceIn(0, state.content.length)
+            contentField = contentField.copy(
+                text = state.content,
+                selection = TextRange(start, end),
+                composition = null,
+            )
+        }
+    }
+
+    val filesDir = LocalContext.current.filesDir
+    val imageResolver = remember(state.noteId, state.folder, filesDir) {
+        val base = runCatching { filesDir.canonicalFile }.getOrDefault(filesDir)
+        val prefix = base.path + File.separator
+        val noteFolder = state.folder
+        val noteId = state.noteId
+        val resolver: (String) -> File? = { raw ->
+            val path = raw.trim()
+            if (path.isEmpty() || path.contains("://") || path.startsWith("data:")) {
+                null
+            } else {
+                listOf(
+                    File(base, path),
+                    File(base, "notes/$noteFolder/$path"),
+                    File(base, "notes/$path"),
+                    File(base, "attachments/$noteId/$path"),
+                ).mapNotNull { candidate ->
+                    runCatching { candidate.canonicalFile }.getOrNull()
+                }.firstOrNull { candidate ->
+                    candidate.isFile && candidate.path.startsWith(prefix)
+                }
+            }
+        }
+        resolver
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = state.title.ifBlank { "未命名笔记" },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (!state.saved) {
-                            Spacer(Modifier.width(8.dp))
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "保存中…",
+                                text = state.title.ifBlank { "未命名笔记" },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (!state.saved) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "保存中…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (state.folder.isNotBlank()) {
+                            Text(
+                                text = state.folder,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -179,14 +237,42 @@ fun EditorScreen(
                     }
                 },
                 actions = {
-                    TextButton(onClick = onCycleMode) {
-                        Text(
-                            text = when (state.mode) {
-                                EditorMode.Edit -> "编辑"
-                                EditorMode.Split -> "实时"
-                                EditorMode.Preview -> "预览"
-                            },
-                        )
+                    Box {
+                        TextButton(onClick = { modeMenuOpen = true }) {
+                            Text(text = modeLabel(state.mode))
+                            Icon(
+                                imageVector = Icons.Filled.ArrowDropDown,
+                                contentDescription = "切换显示模式",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        DropdownMenu(expanded = modeMenuOpen, onDismissRequest = { modeMenuOpen = false }) {
+                            EditorMode.entries.forEach { mode ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = modeLabel(mode),
+                                            fontWeight = if (mode == state.mode) FontWeight.Bold else FontWeight.Normal,
+                                        )
+                                    },
+                                    trailingIcon = if (mode == state.mode) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = "当前模式",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        modeMenuOpen = false
+                                        onSetMode(mode)
+                                    },
+                                )
+                            }
+                        }
                     }
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
@@ -266,11 +352,19 @@ fun EditorScreen(
                     )
                     HorizontalDivider()
                     PreviewPane(
+                        title = "",
                         content = state.content,
+                        imageResolver = imageResolver,
+                        onToggleTask = onToggleTask,
                         modifier = Modifier.weight(1f),
                     )
                 }
-                EditorMode.Preview -> PreviewPane(content = state.content)
+                EditorMode.Preview -> PreviewPane(
+                    title = state.title.ifBlank { "未命名笔记" },
+                    content = state.content,
+                    imageResolver = imageResolver,
+                    onToggleTask = onToggleTask,
+                )
             }
         }
     }
@@ -451,14 +545,35 @@ private fun FormatToolbar(
     }
 }
 
+private fun modeLabel(mode: EditorMode): String = when (mode) {
+    EditorMode.Preview -> "预览"
+    EditorMode.Edit -> "编辑"
+    EditorMode.Split -> "分栏"
+}
+
 @Composable
-private fun PreviewPane(content: String, modifier: Modifier = Modifier) {
+private fun PreviewPane(
+    title: String,
+    content: String,
+    imageResolver: ((String) -> File?)?,
+    onToggleTask: ((Int) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
     ) {
+        if (title.isNotBlank()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+            )
+        }
         if (content.isBlank()) {
             Text(
                 text = "暂无内容",
@@ -469,6 +584,8 @@ private fun PreviewPane(content: String, modifier: Modifier = Modifier) {
         } else {
             MarkdownView(
                 markdown = content,
+                imageResolver = imageResolver,
+                onToggleTask = onToggleTask,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 8.dp),

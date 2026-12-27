@@ -36,4 +36,13 @@ class MarkdownParserTest {
         val doc = MarkdownParser.parse("| 列一 | 列二 |\n| --- | --- |\n| A | B |")
         assertTrue(doc.children().any { it is TableBlock })
     }
+
+    @Test
+    fun taskListItemsExposeSourceLineIndexes() {
+        val doc = MarkdownParser.parse("- [x] 已完成\n- [ ] 待办")
+        val items = doc.children().filterIsInstance<BulletList>().single()
+            .children().filterIsInstance<ListItem>()
+        assertEquals(0, items[0].sourceSpans.first().lineIndex)
+        assertEquals(1, items[1].sourceSpans.first().lineIndex)
+    }
 }

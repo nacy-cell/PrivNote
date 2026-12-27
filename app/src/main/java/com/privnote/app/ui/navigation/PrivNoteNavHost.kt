@@ -15,9 +15,9 @@ object Routes {
     const val NOTES = "notes"
     const val SEARCH = "search"
     const val TRASH = "trash"
-    const val EDITOR = "editor/{noteId}"
+    const val EDITOR = "editor/{noteId}?edit={edit}"
 
-    fun editor(noteId: String): String = "editor/$noteId"
+    fun editor(noteId: String, startEdit: Boolean = false): String = "editor/$noteId?edit=$startEdit"
 }
 
 @Composable
@@ -27,6 +27,7 @@ fun PrivNoteNavHost() {
         composable(Routes.NOTES) {
             NotesRoute(
                 onOpenNote = { noteId -> navController.navigate(Routes.editor(noteId)) },
+                onCreateNote = { noteId -> navController.navigate(Routes.editor(noteId, startEdit = true)) },
                 onOpenSearch = { navController.navigate(Routes.SEARCH) },
                 onOpenTrash = { navController.navigate(Routes.TRASH) },
             )
@@ -39,7 +40,13 @@ fun PrivNoteNavHost() {
         }
         composable(
             route = Routes.EDITOR,
-            arguments = listOf(navArgument("noteId") { type = NavType.StringType }),
+            arguments = listOf(
+                navArgument("noteId") { type = NavType.StringType },
+                navArgument("edit") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
+            ),
         ) {
             EditorRoute(onBack = { navController.popBackStack() })
         }

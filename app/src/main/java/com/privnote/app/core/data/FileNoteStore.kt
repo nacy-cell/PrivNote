@@ -31,6 +31,17 @@ class FileNoteStore(root: File) {
             .toList()
     }
 
+    fun listFolders(): List<String> {
+        if (!notesDir.isDirectory) return emptyList()
+        return notesDir.walkTopDown()
+            .filter { it.isDirectory && it != notesDir }
+            .map { it.relativeTo(notesDir).invariantSeparatorsPath }
+            .filter { path -> path.isNotBlank() && path.split('/').none { it.startsWith(".") } }
+            .distinct()
+            .sorted()
+            .toList()
+    }
+
     fun read(relPath: String): Note? {
         val file = resolveInside(notesDir, relPath) ?: return null
         return readFile(file, notesDir)

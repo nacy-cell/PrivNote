@@ -63,6 +63,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun NotesRoute(
     onOpenNote: (String) -> Unit,
+    onCreateNote: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenTrash: () -> Unit,
     viewModel: NotesViewModel = hiltViewModel(),
@@ -87,7 +88,7 @@ fun NotesRoute(
         state = state,
         snackbarHostState = snackbarHostState,
         onFilterChange = viewModel::setFilter,
-        onCreateNote = { viewModel.createNote(onOpenNote) },
+        onCreateNote = { viewModel.createNote(onCreateNote) },
         onOpenNote = onOpenNote,
         onTogglePinned = { note -> viewModel.togglePinned(note.id, note.pinned) },
         onOpenSearch = onOpenSearch,

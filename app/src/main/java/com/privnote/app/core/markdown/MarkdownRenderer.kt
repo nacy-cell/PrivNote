@@ -1,6 +1,9 @@
 package com.privnote.app.core.markdown
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckBox
@@ -24,10 +28,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -39,6 +49,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.tables.TableBlock
 import org.commonmark.ext.gfm.tables.TableBody
@@ -66,6 +78,9 @@ import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.Text
 import org.commonmark.node.ThematicBreak
+import java.io.File
+
+private const val MAX_IMAGE_DIMENSION = 1600
 
 private data class MarkdownPalette(
     val codeBackground: Color,
@@ -79,8 +94,19 @@ private data class MarkdownPalette(
     val primary: Color,
 )
 
+private class RenderContext(
+    val palette: MarkdownPalette,
+    val imageResolver: ((String) -> File?)?,
+    val onToggleTask: ((Int) -> Unit)?,
+)
+
 @Composable
-fun MarkdownView(markdown: String, modifier: Modifier = Modifier) {
+fun MarkdownView(
+    markdown: String,
+    modifier: Modifier = Modifier,
+    imageResolver: ((String) -> File?)? = null,
+    onToggleTask: ((Int) -> Unit)? = null,
+) {
     val document = remember(markdown) { MarkdownParser.parse(markdown) }
     val colors = MaterialTheme.colorScheme
     val palette = MarkdownPalette(
@@ -94,39 +120,47 @@ fun MarkdownView(markdown: String, modifier: Modifier = Modifier) {
         onSurface = colors.onSurface,
         primary = colors.primary,
     )
+    val context = RenderContext(palette, imageResolver, onToggleTask)
     Column(modifier = modifier) {
         for (node in document.children()) {
-            BlockView(node, palette)
+            BlockView(node, context)
         }
     }
 }
 
 @Composable
-private fun BlockView(node: Node, palette: MarkdownPalette) {
+private fun BlockView(node: Node, ctx: RenderContext) {
     when (node) {
-        is Heading -> HeadingView(node, palette)
-        is Paragraph -> ParagraphView(node, palette)
-        is BulletList -> ListView(node, palette, ordered = false)
-        is OrderedList -> ListView(node, palette, ordered = true)
-        is FencedCodeBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), palette)
-        is IndentedCodeBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), palette)
-        is BlockQuote -> QuoteView(node, palette)
+        is Heading -> HeadingView(node, ctx)
+        is Paragraph -> {
+            val onlyChild = node.children().singleOrNull()
+            if (onlyChild is Image) {
+                ImageBlockView(onlyChild, ctx)
+            } else {
+                ParagraphView(node, ctx)
+            }
+        }
+        is BulletList -> ListView(node, ctx, ordered = false)
+        is OrderedList -> ListView(node, ctx, ordered = true)
+        is FencedCodeBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), ctx.palette)
+        is IndentedCodeBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), ctx.palette)
+        is BlockQuote -> QuoteView(node, ctx)
         is ThematicBreak -> HorizontalDivider(
             modifier = Modifier.padding(vertical = 8.dp),
-            color = palette.divider,
+            color = ctx.palette.divider,
         )
-        is HtmlBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), palette)
-        is TableBlock -> TableView(node, palette)
+        is HtmlBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), ctx.palette)
+        is TableBlock -> TableView(node, ctx)
         else -> if (node.firstChild != null) {
             Column {
-                for (child in node.children()) BlockView(child, palette)
+                for (child in node.children()) BlockView(child, ctx)
             }
         }
     }
 }
 
 @Composable
-private fun HeadingView(node: Heading, palette: MarkdownPalette) {
+private fun HeadingView(node: Heading, ctx: RenderContext) {
     val style: TextStyle = when (node.level) {
         1 -> MaterialTheme.typography.headlineMedium
         2 -> MaterialTheme.typography.headlineSmall
@@ -136,30 +170,30 @@ private fun HeadingView(node: Heading, palette: MarkdownPalette) {
         else -> MaterialTheme.typography.bodyLarge
     }
     Text(
-        text = buildInline(node.children(), SpanStyle(color = palette.onSurface), palette),
-        style = style.copy(fontWeight = FontWeight.Bold, color = palette.onSurface),
+        text = buildInline(node.children(), SpanStyle(color = ctx.palette.onSurface), ctx.palette),
+        style = style.copy(fontWeight = FontWeight.Bold, color = ctx.palette.onSurface),
         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
     )
 }
 
 @Composable
-private fun ParagraphView(node: Paragraph, palette: MarkdownPalette) {
+private fun ParagraphView(node: Paragraph, ctx: RenderContext) {
     Text(
-        text = buildInline(node.children(), SpanStyle(color = palette.onSurface), palette),
+        text = buildInline(node.children(), SpanStyle(color = ctx.palette.onSurface), ctx.palette),
         style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
         modifier = Modifier.padding(vertical = 4.dp),
     )
 }
 
 @Composable
-private fun ListView(node: Node, palette: MarkdownPalette, ordered: Boolean) {
+private fun ListView(node: Node, ctx: RenderContext, ordered: Boolean) {
     val start = (node as? OrderedList)?.markerStartNumber ?: 1
     Column(modifier = Modifier.padding(vertical = 2.dp)) {
         var index = 0
         for (child in node.children()) {
             if (child is ListItem) {
                 val marker = if (ordered) "${start + index}." else "•"
-                ListItemView(child, marker, palette)
+                ListItemView(child, marker, ctx)
                 index++
             }
         }
@@ -167,24 +201,44 @@ private fun ListView(node: Node, palette: MarkdownPalette, ordered: Boolean) {
 }
 
 @Composable
-private fun ListItemView(item: ListItem, marker: String, palette: MarkdownPalette) {
+private fun ListItemView(item: ListItem, marker: String, ctx: RenderContext) {
     val task = item.firstChild as? TaskListItemMarker
     if (task != null) {
+        val lineIndex = item.sourceSpans.firstOrNull()?.lineIndex ?: -1
+        val toggle = ctx.onToggleTask
+        val clickable = toggle != null && lineIndex >= 0
         Row(
             modifier = Modifier.padding(vertical = 2.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            Icon(
-                imageVector = if (task.isChecked) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
-                contentDescription = null,
-                tint = if (task.isChecked) palette.primary else palette.muted,
+            Box(
                 modifier = Modifier
-                    .padding(top = 3.dp)
-                    .size(20.dp),
-            )
-            Spacer(Modifier.width(8.dp))
+                    .size(28.dp)
+                    .then(
+                        if (clickable) {
+                            Modifier
+                                .clip(CircleShape)
+                                .clickable { toggle?.invoke(lineIndex) }
+                        } else {
+                            Modifier
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (task.isChecked) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                    contentDescription = when {
+                        !clickable -> null
+                        task.isChecked -> "已完成，点击取消"
+                        else -> "未完成，点击勾选"
+                    },
+                    tint = if (task.isChecked) ctx.palette.primary else ctx.palette.muted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
             Column(modifier = Modifier.weight(1f)) {
-                item.children().drop(1).forEach { BlockView(it, palette) }
+                item.children().drop(1).forEach { BlockView(it, ctx) }
             }
         }
     } else {
@@ -192,18 +246,18 @@ private fun ListItemView(item: ListItem, marker: String, palette: MarkdownPalett
             Text(
                 text = marker,
                 style = MaterialTheme.typography.bodyLarge,
-                color = palette.muted,
+                color = ctx.palette.muted,
                 modifier = Modifier.widthIn(min = 22.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
-                item.children().forEach { BlockView(it, palette) }
+                item.children().forEach { BlockView(it, ctx) }
             }
         }
     }
 }
 
 @Composable
-private fun QuoteView(node: BlockQuote, palette: MarkdownPalette) {
+private fun QuoteView(node: BlockQuote, ctx: RenderContext) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -214,12 +268,57 @@ private fun QuoteView(node: BlockQuote, palette: MarkdownPalette) {
             modifier = Modifier
                 .width(3.dp)
                 .fillMaxHeight()
-                .background(palette.quoteBar, RoundedCornerShape(2.dp)),
+                .background(ctx.palette.quoteBar, RoundedCornerShape(2.dp)),
         )
         Column(modifier = Modifier.padding(start = 12.dp)) {
-            node.children().forEach { BlockView(it, palette) }
+            node.children().forEach { BlockView(it, ctx) }
         }
     }
+}
+
+@Composable
+private fun ImageBlockView(image: Image, ctx: RenderContext) {
+    val alt = plainText(image.children())
+    val destination = image.destination.orEmpty()
+    val file = remember(destination, ctx.imageResolver) { ctx.imageResolver?.invoke(destination) }
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, file?.absolutePath) {
+        value = if (file == null) null else withContext(Dispatchers.IO) { decodeImage(file) }
+    }
+    val loaded = bitmap
+    if (loaded != null) {
+        Image(
+            bitmap = loaded,
+            contentDescription = alt.ifBlank { null },
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp)
+                .clip(RoundedCornerShape(8.dp)),
+        )
+    } else {
+        Text(
+            text = "[图片: ${alt.ifBlank { destination }}]",
+            style = MaterialTheme.typography.bodyMedium,
+            color = ctx.palette.muted,
+            modifier = Modifier.padding(vertical = 4.dp),
+        )
+    }
+}
+
+private fun decodeImage(file: File): ImageBitmap? {
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > MAX_IMAGE_DIMENSION ||
+            bounds.outHeight / sampleSize > MAX_IMAGE_DIMENSION
+        ) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        BitmapFactory.decodeFile(file.absolutePath, options)?.asImageBitmap()
+    }.getOrNull()
 }
 
 @Composable
@@ -243,7 +342,8 @@ private fun CodeBlockView(code: String, palette: MarkdownPalette) {
 }
 
 @Composable
-private fun TableView(table: TableBlock, palette: MarkdownPalette) {
+private fun TableView(table: TableBlock, ctx: RenderContext) {
+    val palette = ctx.palette
     val headRows = table.children()
         .filterIsInstance<TableHead>()
         .flatMap { it.children().filterIsInstance<TableRow>() }

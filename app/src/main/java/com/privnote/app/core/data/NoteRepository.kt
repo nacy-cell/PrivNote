@@ -8,6 +8,9 @@ import com.privnote.app.core.search.SearchTokenizer
 import com.privnote.app.core.search.SnippetBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -33,14 +36,21 @@ class NoteRepository @Inject constructor(
     private val semanticIndex: SemanticIndexManager,
 ) {
     private val archive = NoteArchive(store)
+    private val _folders = MutableStateFlow<List<String>>(emptyList())
+    val folders: StateFlow<List<String>> = _folders.asStateFlow()
 
     val notes: Flow<List<NoteEntity>> = dao.observeAll()
+
+    suspend fun refreshFolders() = withContext(Dispatchers.IO) {
+        _folders.value = store.listFolders()
+    }
 
     suspend fun syncFromDisk() = withContext(Dispatchers.IO) {
         val notes = store.scan()
         dao.replaceAll(notes.map { it.meta.toEntity() })
         ftsDao.clear()
         notes.forEach { indexNote(it) }
+        refreshFolders()
     }
 
     suspend fun create(
@@ -53,6 +63,7 @@ class NoteRepository @Inject constructor(
         dao.upsert(note.meta.toEntity())
         indexNote(note)
         semanticIndex.requestIndex(note.meta.id)
+        refreshFolders()
         note
     }
 
@@ -91,6 +102,7 @@ class NoteRepository @Inject constructor(
         dao.upsert(saved.meta.toEntity())
         indexNote(saved)
         semanticIndex.requestIndex(saved.meta.id)
+        refreshFolders()
         saved
     }
 
@@ -115,6 +127,7 @@ class NoteRepository @Inject constructor(
         dao.deleteById(id)
         ftsDao.deleteByNoteId(id)
         semanticIndex.requestRemove(id)
+        refreshFolders()
     }
 
     suspend fun listTrash(): List<TrashedNote> = withContext(Dispatchers.IO) {
@@ -126,6 +139,7 @@ class NoteRepository @Inject constructor(
         dao.upsert(restored.meta.toEntity())
         indexNote(restored)
         semanticIndex.requestIndex(restored.meta.id)
+        refreshFolders()
     }
 
     suspend fun deleteForever(trashPath: String) = withContext(Dispatchers.IO) {
@@ -147,6 +161,7 @@ class NoteRepository @Inject constructor(
             indexNote(note)
             semanticIndex.requestIndex(note.meta.id)
         }
+        refreshFolders()
         result
     }
 

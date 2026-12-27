@@ -23,23 +23,27 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
-enum class EditorMode { Edit, Split, Preview }
+enum class EditorMode { Preview, Edit, Split }
 
 data class EditorUiState(
     val loaded: Boolean = false,
     val missing: Boolean = false,
     val deleted: Boolean = false,
+    val noteId: String = "",
     val title: String = "",
     val content: String = "",
     val tags: List<String> = emptyList(),
     val folder: String = "",
+    val folders: List<String> = emptyList(),
     val pinned: Boolean = false,
-    val mode: EditorMode = EditorMode.Edit,
+    val mode: EditorMode = EditorMode.Preview,
     val words: Int = 0,
     val saved: Boolean = true,
     val draftRecovered: Boolean = false,
     val message: String? = null,
 )
+
+private val taskMarker = Regex("^(\\s*(?:[-*+]|\\d+\\.)\\s+)\\[([ xX])\\]")
 
 @HiltViewModel
 class EditorViewModel @Inject constructor(
@@ -47,6 +51,7 @@ class EditorViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val noteId: String = checkNotNull(savedStateHandle["noteId"])
+    private val startEdit: Boolean = savedStateHandle["edit"] ?: false
     private val _state = MutableStateFlow(EditorUiState())
     val state: StateFlow<EditorUiState> = _state.asStateFlow()
     private val saveMutex = Mutex()
@@ -58,23 +63,35 @@ class EditorViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
+            repository.folders.collect { folders ->
+                _state.update { it.copy(folders = folders) }
+            }
+        }
+        viewModelScope.launch {
+            runCatching { repository.refreshFolders() }
+        }
+        viewModelScope.launch {
             val loaded = runCatching { repository.loadForEditing(noteId) }.getOrNull()
             if (loaded == null) {
                 _state.update { it.copy(loaded = true, missing = true) }
                 return@launch
             }
             note = loaded.note
-            _state.value = EditorUiState(
-                loaded = true,
-                title = loaded.note.meta.title,
-                content = loaded.note.content,
-                tags = loaded.note.meta.tags,
-                folder = loaded.note.meta.folder,
-                pinned = loaded.note.meta.pinned,
-                words = NoteText.wordCount(loaded.note.content),
-                saved = !loaded.draftRecovered,
-                draftRecovered = loaded.draftRecovered,
-            )
+            _state.update {
+                it.copy(
+                    loaded = true,
+                    noteId = loaded.note.meta.id,
+                    title = loaded.note.meta.title,
+                    content = loaded.note.content,
+                    tags = loaded.note.meta.tags,
+                    folder = loaded.note.meta.folder,
+                    pinned = loaded.note.meta.pinned,
+                    mode = if (startEdit) EditorMode.Edit else EditorMode.Preview,
+                    words = NoteText.wordCount(loaded.note.content),
+                    saved = !loaded.draftRecovered,
+                    draftRecovered = loaded.draftRecovered,
+                )
+            }
             if (loaded.draftRecovered) scheduleSave()
         }
     }
@@ -91,16 +108,20 @@ class EditorViewModel @Inject constructor(
         scheduleSave()
     }
 
-    fun cycleMode() {
-        _state.update {
-            it.copy(
-                mode = when (it.mode) {
-                    EditorMode.Edit -> EditorMode.Split
-                    EditorMode.Split -> EditorMode.Preview
-                    EditorMode.Preview -> EditorMode.Edit
-                },
-            )
-        }
+    fun setMode(mode: EditorMode) {
+        _state.update { it.copy(mode = mode) }
+    }
+
+    fun toggleTask(lineIndex: Int) {
+        val current = _state.value.content
+        val lines = current.split('\n').toMutableList()
+        if (lineIndex !in lines.indices) return
+        val line = lines[lineIndex]
+        val match = taskMarker.find(line) ?: return
+        val markerStart = match.range.first + match.groupValues[1].length
+        val replacement = if (match.groupValues[2] == " ") "x" else " "
+        lines[lineIndex] = line.substring(0, markerStart) + "[$replacement]" + line.substring(match.range.last + 1)
+        onContentChange(lines.joinToString("\n"))
     }
 
     fun dismissDraftRecovered() {
