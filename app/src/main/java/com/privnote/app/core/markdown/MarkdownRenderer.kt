@@ -42,13 +42,17 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,6 +107,7 @@ private class RenderContext(
     val palette: MarkdownPalette,
     val imageResolver: ((String) -> File?)?,
     val onToggleTask: ((Int) -> Unit)?,
+    val onOpenLink: ((String) -> Unit)?,
 )
 
 @Composable
@@ -111,6 +116,7 @@ fun MarkdownView(
     modifier: Modifier = Modifier,
     imageResolver: ((String) -> File?)? = null,
     onToggleTask: ((Int) -> Unit)? = null,
+    onOpenLink: ((String) -> Unit)? = null,
 ) {
     val document = remember(markdown) { MarkdownParser.parse(markdown) }
     val colors = MaterialTheme.colorScheme
@@ -125,7 +131,7 @@ fun MarkdownView(
         onSurface = colors.onSurface,
         primary = colors.primary,
     )
-    val context = RenderContext(palette, imageResolver, onToggleTask)
+    val context = RenderContext(palette, imageResolver, onToggleTask, onOpenLink)
     Column(modifier = modifier) {
         for (node in document.children()) {
             BlockView(node, context)
@@ -175,7 +181,7 @@ private fun HeadingView(node: Heading, ctx: RenderContext) {
         else -> MaterialTheme.typography.bodyLarge
     }
     Text(
-        text = buildInline(node.children(), SpanStyle(color = ctx.palette.onSurface), ctx.palette),
+        text = buildInline(node.children(), SpanStyle(color = ctx.palette.onSurface), ctx),
         style = style.copy(fontWeight = FontWeight.Bold, color = ctx.palette.onSurface),
         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
     )
@@ -184,7 +190,7 @@ private fun HeadingView(node: Heading, ctx: RenderContext) {
 @Composable
 private fun ParagraphView(node: Paragraph, ctx: RenderContext) {
     Text(
-        text = buildInline(node.children(), SpanStyle(color = ctx.palette.onSurface), ctx.palette),
+        text = buildInline(node.children(), SpanStyle(color = ctx.palette.onSurface), ctx),
         style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
         modifier = Modifier.padding(vertical = 4.dp),
     )
@@ -399,7 +405,7 @@ private fun TableView(table: TableBlock, ctx: RenderContext) {
                 ) {
                     row.children().filterIsInstance<TableCell>().forEach { cell ->
                         Text(
-                            text = buildInline(cell.children(), SpanStyle(color = palette.onSurface), palette),
+                            text = buildInline(cell.children(), SpanStyle(color = palette.onSurface), ctx),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (header) FontWeight.Bold else FontWeight.Normal,
                             modifier = Modifier
@@ -417,33 +423,35 @@ private fun TableView(table: TableBlock, ctx: RenderContext) {
 private fun buildInline(
     nodes: List<Node>,
     base: SpanStyle,
-    palette: MarkdownPalette,
+    ctx: RenderContext,
 ): AnnotatedString = buildAnnotatedString {
-    appendInline(nodes, base, palette)
+    appendInline(nodes, base, ctx)
 }
 
+@OptIn(ExperimentalTextApi::class)
 private fun AnnotatedString.Builder.appendInline(
     nodes: List<Node>,
     style: SpanStyle,
-    palette: MarkdownPalette,
+    ctx: RenderContext,
 ) {
+    val palette = ctx.palette
     for (node in nodes) {
         when (node) {
             is Text -> withStyle(style) { append(node.literal.orEmpty()) }
             is Emphasis -> appendInline(
                 node.children(),
                 style.merge(SpanStyle(fontStyle = FontStyle.Italic)),
-                palette,
+                ctx,
             )
             is StrongEmphasis -> appendInline(
                 node.children(),
                 style.merge(SpanStyle(fontWeight = FontWeight.Bold)),
-                palette,
+                ctx,
             )
             is Strikethrough -> appendInline(
                 node.children(),
                 style.merge(SpanStyle(textDecoration = TextDecoration.LineThrough)),
-                palette,
+                ctx,
             )
             is Code -> withStyle(
                 style.merge(
@@ -454,18 +462,30 @@ private fun AnnotatedString.Builder.appendInline(
                     ),
                 ),
             ) { append(node.literal.orEmpty()) }
-            is Link -> appendInline(
-                node.children(),
-                style.merge(SpanStyle(color = palette.link, textDecoration = TextDecoration.Underline)),
-                palette,
-            )
+            is Link -> {
+                val destination = node.destination.orEmpty()
+                val linkStyle = style.merge(SpanStyle(color = palette.link, textDecoration = TextDecoration.Underline))
+                val open = ctx.onOpenLink
+                if (open != null && destination.isNotBlank()) {
+                    val annotation = LinkAnnotation.Clickable(
+                        tag = destination,
+                        styles = TextLinkStyles(style = linkStyle),
+                        linkInteractionListener = { open(destination) },
+                    )
+                    withLink(annotation) {
+                        appendInline(node.children(), linkStyle, ctx)
+                    }
+                } else {
+                    appendInline(node.children(), linkStyle, ctx)
+                }
+            }
             is Image -> withStyle(style.merge(SpanStyle(color = palette.muted))) {
                 append("[图片: ${plainText(node.children())}]")
             }
             is SoftLineBreak -> append("\n")
             is HardLineBreak -> append("\n")
             is HtmlInline -> withStyle(style.merge(SpanStyle(color = palette.muted))) { append(node.literal.orEmpty()) }
-            else -> appendInline(node.children(), style, palette)
+            else -> appendInline(node.children(), style, ctx)
         }
     }
 }

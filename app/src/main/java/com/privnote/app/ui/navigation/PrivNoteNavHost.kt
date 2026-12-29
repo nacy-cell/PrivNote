@@ -48,7 +48,10 @@ fun PrivNoteNavHost() {
                 },
             ),
         ) {
-            EditorRoute(onBack = { navController.popBackStack() })
+            EditorRoute(
+                onBack = { navController.popBackStack() },
+                onOpenNote = { noteId -> navController.navigate(Routes.editor(noteId)) },
+            )
         }
         composable(Routes.TRASH) {
             TrashRoute(onBack = { navController.popBackStack() })

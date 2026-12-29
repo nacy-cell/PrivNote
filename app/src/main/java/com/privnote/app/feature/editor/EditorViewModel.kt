@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.privnote.app.core.data.FileNames
 import com.privnote.app.core.data.FileNoteStore
+import com.privnote.app.core.data.LinkTarget
 import com.privnote.app.core.data.NoteRepository
 import com.privnote.app.core.model.Note
 import com.privnote.app.core.model.NoteText
@@ -33,6 +34,12 @@ import javax.inject.Inject
 
 enum class EditorMode { Preview, Edit, Split }
 
+sealed interface LinkAction {
+    data class OpenNote(val noteId: String) : LinkAction
+    data class OpenExternal(val url: String) : LinkAction
+    data class Missing(val destination: String) : LinkAction
+}
+
 data class EditorUiState(
     val loaded: Boolean = false,
     val missing: Boolean = false,
@@ -50,6 +57,7 @@ data class EditorUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val pendingImage: String? = null,
+    val linkAction: LinkAction? = null,
     val draftRecovered: Boolean = false,
     val message: String? = null,
 )
@@ -193,6 +201,23 @@ class EditorViewModel @Inject constructor(
 
     fun consumePendingImage() {
         _state.update { it.copy(pendingImage = null) }
+    }
+
+    fun onLinkClick(destination: String) {
+        viewModelScope.launch {
+            val folder = _state.value.folder
+            val target = runCatching { repository.resolveLink(destination, folder) }.getOrNull()
+            val action = when (target) {
+                is LinkTarget.Note -> LinkAction.OpenNote(target.id)
+                is LinkTarget.External -> LinkAction.OpenExternal(target.url)
+                is LinkTarget.Missing, null -> LinkAction.Missing(destination)
+            }
+            _state.update { it.copy(linkAction = action) }
+        }
+    }
+
+    fun consumeLinkAction() {
+        _state.update { it.copy(linkAction = null) }
     }
 
     private suspend fun storeImage(uri: Uri): String {

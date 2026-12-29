@@ -14,6 +14,9 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE id = :id")
     suspend fun getById(id: String): NoteEntity?
 
+    @Query("SELECT * FROM notes WHERE folder = :folder AND fileName = :fileName LIMIT 1")
+    suspend fun getByPath(folder: String, fileName: String): NoteEntity?
+
     @Query("SELECT * FROM notes WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<String>): List<NoteEntity>
 

@@ -217,6 +217,27 @@ class NoteRepository @Inject constructor(
             store.saveAttachment(noteId, fileName, bytes)
         }
 
+    suspend fun resolveLink(destination: String, currentFolder: String): LinkTarget = withContext(Dispatchers.IO) {
+        when (val link = NoteLinkResolver.resolve(destination, currentFolder)) {
+            is NoteLink.External -> LinkTarget.External(link.url)
+            is NoteLink.Invalid -> LinkTarget.Missing(destination)
+            is NoteLink.LocalNote -> {
+                val entity = dao.getByPath(link.folder, link.fileName) ?: findLinkFallback(link.fileName, destination)
+                if (entity != null) LinkTarget.Note(entity.id) else LinkTarget.Missing(destination)
+            }
+        }
+    }
+
+    private suspend fun findLinkFallback(fileName: String, destination: String): NoteEntity? {
+        val all = dao.getAll()
+        val byFileName = all.filter { it.fileName.equals(fileName, ignoreCase = true) }
+        if (byFileName.size == 1) return byFileName.single()
+        val stem = fileName.removeSuffix(".md")
+        return all.firstOrNull {
+            it.title.equals(destination, ignoreCase = true) || it.title.equals(stem, ignoreCase = true)
+        }
+    }
+
     suspend fun importArchive(bytes: ByteArray, folder: String = ""): ArchiveImportResult = withContext(Dispatchers.IO) {
         val result = archive.import(bytes, folder)
         for (note in result.notes) {

@@ -1,10 +1,13 @@
 package com.privnote.app.feature.editor
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,15 +83,20 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privnote.app.core.markdown.MarkdownView
 import com.privnote.app.ui.components.FolderPickerDialog
+import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
 fun EditorRoute(
     onBack: () -> Unit,
+    onOpenNote: (String) -> Unit = {},
     viewModel: EditorViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var externalLink by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) {
         onDispose { viewModel.flush() }
     }
@@ -107,6 +116,23 @@ fun EditorRoute(
             viewModel.dismissMessage()
         }
     }
+    LaunchedEffect(state.linkAction) {
+        when (val action = state.linkAction ?: return@LaunchedEffect) {
+            is LinkAction.OpenNote -> {
+                viewModel.flush()
+                viewModel.consumeLinkAction()
+                onOpenNote(action.noteId)
+            }
+            is LinkAction.OpenExternal -> {
+                externalLink = action.url
+                viewModel.consumeLinkAction()
+            }
+            is LinkAction.Missing -> {
+                snackbarHostState.showSnackbar("未找到笔记：${action.destination}")
+                viewModel.consumeLinkAction()
+            }
+        }
+    }
     BackHandler {
         viewModel.flush()
         onBack()
@@ -124,6 +150,7 @@ fun EditorRoute(
         onRedo = viewModel::redo,
         onImportImage = viewModel::importImage,
         onConsumePendingImage = viewModel::consumePendingImage,
+        onLinkClick = viewModel::onLinkClick,
         onSetMode = viewModel::setMode,
         onToggleTask = viewModel::toggleTask,
         onSetPinned = viewModel::setPinned,
@@ -132,6 +159,27 @@ fun EditorRoute(
         onSetTags = viewModel::setTags,
         onDelete = viewModel::delete,
     )
+
+    externalLink?.let { url ->
+        AlertDialog(
+            onDismissRequest = { externalLink = null },
+            title = { Text("外部链接") },
+            text = { Text("应用不联网，无法直接打开外部链接：\n$url") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        manager.setPrimaryClip(ClipData.newPlainText("链接", url))
+                        externalLink = null
+                        scope.launch { snackbarHostState.showSnackbar("已复制链接") }
+                    },
+                ) { Text("复制链接") }
+            },
+            dismissButton = {
+                TextButton(onClick = { externalLink = null }) { Text("关闭") }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -146,6 +194,7 @@ fun EditorScreen(
     onRedo: () -> Unit,
     onImportImage: (Uri) -> Unit,
     onConsumePendingImage: () -> Unit,
+    onLinkClick: (String) -> Unit,
     onSetMode: (EditorMode) -> Unit,
     onToggleTask: (Int) -> Unit,
     onSetPinned: (Boolean) -> Unit,
@@ -411,6 +460,7 @@ fun EditorScreen(
                         content = state.content,
                         imageResolver = imageResolver,
                         onToggleTask = onToggleTask,
+                        onOpenLink = onLinkClick,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -419,6 +469,7 @@ fun EditorScreen(
                     content = state.content,
                     imageResolver = imageResolver,
                     onToggleTask = onToggleTask,
+                    onOpenLink = onLinkClick,
                 )
             }
         }
@@ -623,6 +674,7 @@ private fun PreviewPane(
     content: String,
     imageResolver: ((String) -> File?)?,
     onToggleTask: ((Int) -> Unit)?,
+    onOpenLink: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -652,6 +704,7 @@ private fun PreviewPane(
                 markdown = content,
                 imageResolver = imageResolver,
                 onToggleTask = onToggleTask,
+                onOpenLink = onOpenLink,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 8.dp),
