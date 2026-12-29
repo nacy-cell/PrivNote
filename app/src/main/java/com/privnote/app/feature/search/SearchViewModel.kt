@@ -15,10 +15,10 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class SearchUiState(
-    val keyword: List<SearchResult> = emptyList(),
-    val semantic: List<SearchResult> = emptyList(),
+    val results: List<SearchResult> = emptyList(),
     val searching: Boolean = false,
     val semanticAvailable: Boolean = true,
+    val filterLabels: List<String> = emptyList(),
 )
 
 @OptIn(FlowPreview::class)
@@ -48,10 +48,10 @@ class SearchViewModel @Inject constructor(
                     SearchUiState(searching = false, semanticAvailable = _state.value.semanticAvailable)
                 } else {
                     SearchUiState(
-                        keyword = outcome.keyword,
-                        semantic = outcome.semantic,
+                        results = outcome.results,
                         searching = false,
                         semanticAvailable = outcome.semanticAvailable,
+                        filterLabels = outcome.filterLabels,
                     )
                 }
             }

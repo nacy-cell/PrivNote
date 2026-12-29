@@ -4,6 +4,9 @@ import com.privnote.app.core.ai.SemanticIndexManager
 import com.privnote.app.core.model.Note
 import com.privnote.app.core.model.SearchResult
 import com.privnote.app.core.model.TrashedNote
+import com.privnote.app.core.search.SearchFusion
+import com.privnote.app.core.search.SearchQuery
+import com.privnote.app.core.search.SearchQueryParser
 import com.privnote.app.core.search.SearchTokenizer
 import com.privnote.app.core.search.SnippetBuilder
 import kotlinx.coroutines.Dispatchers
@@ -23,9 +26,9 @@ data class LoadedNote(
 )
 
 data class SearchOutcome(
-    val keyword: List<SearchResult>,
-    val semantic: List<SearchResult>,
+    val results: List<SearchResult>,
     val semanticAvailable: Boolean,
+    val filterLabels: List<String>,
 )
 
 @Singleton
@@ -264,57 +267,134 @@ class NoteRepository @Inject constructor(
         result
     }
 
-    suspend fun search(rawQuery: String, limit: Int = 50): List<SearchResult> = withContext(Dispatchers.IO) {
-        val terms = rawQuery.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (terms.isEmpty()) return@withContext emptyList()
-        val matchQuery = SearchTokenizer.matchQuery(rawQuery) ?: return@withContext emptyList()
-        val ids = runCatching { ftsDao.searchIds(matchQuery, limit) }.getOrDefault(emptyList())
-        if (ids.isEmpty()) return@withContext emptyList()
-        val entities = dao.getByIds(ids).associateBy { it.id }
-        ids.mapNotNull { id -> entities[id] }.map { entity ->
-            val content = store.read(entity.relPath)?.content ?: ""
-            SearchResult(
-                id = entity.id,
-                title = entity.title,
-                folder = entity.folder,
-                tags = entity.tags,
-                updatedAt = entity.updatedAt,
-                snippet = SnippetBuilder.build(content, terms),
-                highlightTerms = terms,
-                titleMatched = terms.any { entity.title.contains(it, ignoreCase = true) },
-            )
-        }.sortedWith(compareByDescending<SearchResult> { it.titleMatched }.thenByDescending { it.updatedAt })
-    }
-
     suspend fun searchAll(rawQuery: String): SearchOutcome = withContext(Dispatchers.IO) {
-        val query = rawQuery.trim()
-        if (query.isEmpty()) return@withContext SearchOutcome(emptyList(), emptyList(), semanticIndex.isAvailable())
-        val keyword = runCatching { search(query) }.getOrDefault(emptyList())
+        val query = SearchQueryParser.parse(rawQuery, System.currentTimeMillis())
         val semanticAvailable = semanticIndex.isAvailable()
-        val semantic = if (semanticAvailable) {
-            runCatching { buildSemanticResults(query) }.getOrDefault(emptyList())
-        } else {
-            emptyList()
+        if (query.isEmpty) {
+            return@withContext SearchOutcome(emptyList(), semanticAvailable, emptyList())
         }
-        SearchOutcome(keyword = keyword, semantic = semantic, semanticAvailable = semanticAvailable)
+        val results = if (query.searchTerms.isEmpty()) {
+            runCatching { filterSearch(query) }.getOrDefault(emptyList())
+        } else {
+            val keyword = runCatching { keywordSearch(query) }.getOrDefault(emptyList())
+            val semantic = if (semanticAvailable) {
+                runCatching { semanticSearch(query) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            SearchFusion.fuse(keyword, semantic, limit = 30)
+        }
+        SearchOutcome(results = results, semanticAvailable = semanticAvailable, filterLabels = query.labels)
     }
 
-    private suspend fun buildSemanticResults(query: String): List<SearchResult> {
-        val hits = semanticIndex.search(query)
+    private suspend fun filterSearch(query: SearchQuery): List<SearchResult> {
+        return dao.getAll()
+            .filter { matchesFilters(it, query) }
+            .sortedByDescending { it.updatedAt }
+            .take(50)
+            .map { entity ->
+                SearchResult(
+                    id = entity.id,
+                    title = entity.title,
+                    folder = entity.folder,
+                    tags = entity.tags,
+                    updatedAt = entity.updatedAt,
+                    snippet = entity.excerpt,
+                    highlightTerms = emptyList(),
+                    titleMatched = false,
+                    matchedLine = 0,
+                )
+            }
+    }
+
+    private suspend fun keywordSearch(query: SearchQuery): List<SearchResult> {
+        val terms = query.searchTerms
+        val matchQuery = SearchTokenizer.matchQuery(terms.joinToString(" ")) ?: return emptyList()
+        val ids = runCatching { ftsDao.searchIds(matchQuery, 100) }.getOrDefault(emptyList())
+        if (ids.isEmpty()) return emptyList()
+        val entities = dao.getByIds(ids).associateBy { it.id }
+        val results = mutableListOf<SearchResult>()
+        for (id in ids) {
+            val entity = entities[id] ?: continue
+            if (!matchesFilters(entity, query)) continue
+            val content = store.read(entity.relPath)?.content ?: ""
+            if (!matchesPhrases(entity.title, content, query.phrases)) continue
+            val matchIndex = findFirstIndex(content, terms)
+            val snippet = if (matchIndex >= 0) SnippetBuilder.build(content, terms) else entity.excerpt
+            results.add(
+                SearchResult(
+                    id = entity.id,
+                    title = entity.title,
+                    folder = entity.folder,
+                    tags = entity.tags,
+                    updatedAt = entity.updatedAt,
+                    snippet = snippet,
+                    highlightTerms = terms,
+                    titleMatched = terms.any { entity.title.contains(it, ignoreCase = true) },
+                    matchedLine = if (matchIndex >= 0) lineOf(content, matchIndex) else 0,
+                ),
+            )
+        }
+        return results.sortedWith(
+            compareByDescending<SearchResult> { it.titleMatched }.thenByDescending { it.updatedAt },
+        )
+    }
+
+    private suspend fun semanticSearch(query: SearchQuery): List<SearchResult> {
+        val hits = semanticIndex.search(query.semanticText, limit = 60)
         if (hits.isEmpty()) return emptyList()
+        val terms = query.searchTerms
         return hits.mapNotNull { hit ->
             val entity = dao.getById(hit.noteId) ?: return@mapNotNull null
+            if (!matchesFilters(entity, query)) return@mapNotNull null
+            val content = store.read(entity.relPath)?.content ?: ""
+            if (!matchesPhrases(entity.title, content, query.phrases)) return@mapNotNull null
             SearchResult(
                 id = entity.id,
                 title = entity.title,
                 folder = entity.folder,
                 tags = entity.tags,
                 updatedAt = entity.updatedAt,
-                snippet = SnippetBuilder.build(hit.chunk.text, emptyList()),
-                highlightTerms = emptyList(),
+                snippet = SnippetBuilder.build(hit.chunk.text, terms),
+                highlightTerms = terms,
                 titleMatched = false,
+                matchedLine = hit.chunk.startLine,
             )
         }
+    }
+
+    private fun matchesFilters(entity: NoteEntity, query: SearchQuery): Boolean {
+        if (query.tags.any { tag -> entity.tags.none { it.equals(tag, ignoreCase = true) } }) return false
+        if (query.folders.any { folder -> !matchesFolder(entity.folder, folder) }) return false
+        val range = query.timeRange ?: return true
+        if (range.from != null && entity.updatedAt < range.from) return false
+        if (range.to != null && entity.updatedAt >= range.to) return false
+        return true
+    }
+
+    private fun matchesFolder(noteFolder: String, filter: String): Boolean {
+        val clean = filter.trim('/').lowercase()
+        if (clean.isEmpty()) return true
+        val folder = noteFolder.lowercase()
+        return folder == clean || folder.startsWith("$clean/")
+    }
+
+    private fun matchesPhrases(title: String, content: String, phrases: List<String>): Boolean =
+        phrases.all { phrase ->
+            title.contains(phrase, ignoreCase = true) || content.contains(phrase, ignoreCase = true)
+        }
+
+    private fun findFirstIndex(content: String, terms: List<String>): Int =
+        terms.mapNotNull { term ->
+            if (term.isEmpty()) null else content.indexOf(term, ignoreCase = true).takeIf { it >= 0 }
+        }.minOrNull() ?: -1
+
+    private fun lineOf(content: String, index: Int): Int {
+        var line = 0
+        for (i in 0 until index.coerceAtMost(content.length)) {
+            if (content[i] == '\n') line++
+        }
+        return line
     }
 
     private suspend fun indexNote(note: Note) {

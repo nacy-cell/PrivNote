@@ -40,4 +40,5 @@ data class SearchResult(
     val snippet: String,
     val highlightTerms: List<String>,
     val titleMatched: Boolean,
+    val matchedLine: Int = -1,
 )

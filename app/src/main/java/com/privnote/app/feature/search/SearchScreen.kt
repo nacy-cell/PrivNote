@@ -126,7 +126,7 @@ fun SearchScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            val hasResults = state.keyword.isNotEmpty() || state.semantic.isNotEmpty()
+            val hasResults = state.results.isNotEmpty()
             when {
                 query.isBlank() -> {
                     Column(
@@ -137,6 +137,12 @@ fun SearchScreen(
                         Text(
                             text = "支持关键词与 AI 语义检索，全部在本机完成",
                             style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.padding(4.dp))
+                        Text(
+                            text = "规则：tag:工作  folder:项目  \"精确短语\"  今天 / 上周 / 最近 3 天",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -170,21 +176,20 @@ fun SearchScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        if (state.semantic.isNotEmpty()) {
-                            item(key = "header-semantic") {
-                                SectionHeader(title = "AI 语义匹配")
-                            }
-                            items(state.semantic, key = { "semantic-${it.id}" }) { result ->
-                                SearchResultCard(result = result, onClick = { onOpenNote(result.id) })
+                        if (state.filterLabels.isNotEmpty()) {
+                            item(key = "filters") {
+                                Text(
+                                    text = "筛选：${state.filterLabels.joinToString(" · ")}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
-                        if (state.keyword.isNotEmpty()) {
-                            item(key = "header-keyword") {
-                                SectionHeader(title = "关键词匹配（${state.keyword.size}）")
-                            }
-                            items(state.keyword, key = { "keyword-${it.id}" }) { result ->
-                                SearchResultCard(result = result, onClick = { onOpenNote(result.id) })
-                            }
+                        item(key = "header-results") {
+                            SectionHeader(title = "搜索结果（${state.results.size}）")
+                        }
+                        items(state.results, key = { it.id }) { result ->
+                            SearchResultCard(result = result, onClick = { onOpenNote(result.id) })
                         }
                         if (!state.semanticAvailable) {
                             item(key = "semantic-unavailable") {
