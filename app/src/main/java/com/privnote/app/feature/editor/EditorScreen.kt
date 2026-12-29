@@ -80,6 +80,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -282,10 +284,10 @@ fun EditorScreen(
         if (findVisible) NoteFind.matches(state.content, findQuery) else emptyList()
     }
     val safeFindIndex = if (findMatches.isEmpty()) 0 else findIndex.coerceIn(0, findMatches.lastIndex)
-    val previewHighlightTerms = when {
-        !findVisible -> state.highlightTerms
-        findQuery.isBlank() -> emptyList()
-        else -> listOf(findQuery.trim())
+    val previewHighlightTerms = if (findQuery.isNotBlank()) {
+        listOf(findQuery.trim())
+    } else {
+        state.highlightTerms
     }
     val previewFocusLine = if (findVisible && findMatches.isNotEmpty()) {
         findMatches[safeFindIndex].line
@@ -409,9 +411,6 @@ fun EditorScreen(
                                 findIndex = 0
                             } else {
                                 findVisible = true
-                                if (findQuery.isBlank()) {
-                                    findQuery = state.highlightTerms.firstOrNull().orEmpty()
-                                }
                             }
                         },
                     ) {
@@ -718,6 +717,10 @@ private fun FindBar(
     onNext: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
     Surface(tonalElevation = 2.dp) {
         Row(
             modifier = Modifier
@@ -733,6 +736,7 @@ private fun FindBar(
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 modifier = Modifier
                     .weight(1f)
+                    .focusRequester(focusRequester)
                     .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 decorationBox = { inner ->
