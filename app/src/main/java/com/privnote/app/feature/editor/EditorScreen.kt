@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,9 +32,12 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -40,6 +45,7 @@ import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
@@ -74,11 +80,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,6 +100,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privnote.app.core.markdown.MarkdownView
 import com.privnote.app.core.data.FileNames
 import com.privnote.app.core.data.NoteExportFormat
+import com.privnote.app.core.search.NoteFind
 import com.privnote.app.ui.components.FolderPickerDialog
 import kotlinx.coroutines.launch
 import java.io.File
@@ -260,8 +274,38 @@ fun EditorScreen(
     var showTagsDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var imageSelection by remember { mutableStateOf<TextRange?>(null) }
+    var findVisible by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var findIndex by remember { mutableStateOf(0) }
+    val findHighlightBackground = MaterialTheme.colorScheme.tertiaryContainer
+    val findMatches = remember(state.content, findQuery, findVisible) {
+        if (findVisible) NoteFind.matches(state.content, findQuery) else emptyList()
+    }
+    val safeFindIndex = if (findMatches.isEmpty()) 0 else findIndex.coerceIn(0, findMatches.lastIndex)
+    val previewHighlightTerms = when {
+        !findVisible -> state.highlightTerms
+        findQuery.isBlank() -> emptyList()
+        else -> listOf(findQuery.trim())
+    }
+    val previewFocusLine = if (findVisible && findMatches.isNotEmpty()) {
+        findMatches[safeFindIndex].line
+    } else {
+        state.focusLine
+    }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onImportImage(uri)
+    }
+
+    LaunchedEffect(findQuery) {
+        findIndex = 0
+    }
+
+    LaunchedEffect(findVisible, findQuery, safeFindIndex, state.mode) {
+        if (!findVisible || state.mode == EditorMode.Preview) return@LaunchedEffect
+        val match = findMatches.getOrNull(safeFindIndex) ?: return@LaunchedEffect
+        if (match.end <= contentField.text.length) {
+            contentField = contentField.copy(selection = TextRange(match.start, match.end))
+        }
     }
 
     LaunchedEffect(state.content) {
@@ -357,6 +401,22 @@ fun EditorScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            if (findVisible) {
+                                findVisible = false
+                                findQuery = ""
+                                findIndex = 0
+                            } else {
+                                findVisible = true
+                                if (findQuery.isBlank()) {
+                                    findQuery = state.highlightTerms.firstOrNull().orEmpty()
+                                }
+                            }
+                        },
+                    ) {
+                        Icon(imageVector = Icons.Filled.Search, contentDescription = "查找")
+                    }
                     Box {
                         TextButton(onClick = { modeMenuOpen = true }) {
                             Text(text = modeLabel(state.mode))
@@ -451,34 +511,42 @@ fun EditorScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .imePadding(),
         ) {
+            if (findVisible) {
+                FindBar(
+                    query = findQuery,
+                    onQueryChange = { findQuery = it },
+                    matchCount = findMatches.size,
+                    currentIndex = safeFindIndex,
+                    onPrevious = {
+                        if (findMatches.isNotEmpty()) {
+                            findIndex = (safeFindIndex - 1 + findMatches.size) % findMatches.size
+                        }
+                    },
+                    onNext = {
+                        if (findMatches.isNotEmpty()) {
+                            findIndex = (safeFindIndex + 1) % findMatches.size
+                        }
+                    },
+                    onClose = {
+                        findVisible = false
+                        findQuery = ""
+                        findIndex = 0
+                    },
+                )
+            }
             val onFieldChange: (TextFieldValue) -> Unit = { updated ->
                 contentField = updated
                 onContentChange(updated.text, updated.composition != null)
             }
-            when (state.mode) {
-                EditorMode.Edit -> EditPane(
-                    title = state.title,
-                    onTitleChange = onTitleChange,
-                    contentField = contentField,
-                    onContentFieldChange = onFieldChange,
-                    words = state.words,
-                    canUndo = state.canUndo,
-                    canRedo = state.canRedo,
-                    onUndo = onUndo,
-                    onRedo = onRedo,
-                    onPickImage = {
-                        imageSelection = contentField.selection
-                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                )
-                EditorMode.Split -> Column(modifier = Modifier.fillMaxSize()) {
-                    EditPane(
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                when (state.mode) {
+                    EditorMode.Edit -> EditPane(
                         title = state.title,
                         onTitleChange = onTitleChange,
                         contentField = contentField,
@@ -492,29 +560,50 @@ fun EditorScreen(
                             imageSelection = contentField.selection
                             imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
-                        modifier = Modifier.weight(1f),
+                        highlightQuery = if (findVisible) findQuery else "",
+                        highlightBackground = findHighlightBackground,
                     )
-                    HorizontalDivider()
-                    PreviewPane(
-                        title = "",
+                    EditorMode.Split -> Column(modifier = Modifier.fillMaxSize()) {
+                        EditPane(
+                            title = state.title,
+                            onTitleChange = onTitleChange,
+                            contentField = contentField,
+                            onContentFieldChange = onFieldChange,
+                            words = state.words,
+                            canUndo = state.canUndo,
+                            canRedo = state.canRedo,
+                            onUndo = onUndo,
+                            onRedo = onRedo,
+                            onPickImage = {
+                                imageSelection = contentField.selection
+                                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            highlightQuery = if (findVisible) findQuery else "",
+                            highlightBackground = findHighlightBackground,
+                            modifier = Modifier.weight(1f),
+                        )
+                        HorizontalDivider()
+                        PreviewPane(
+                            title = "",
+                            content = state.content,
+                            imageResolver = imageResolver,
+                            onToggleTask = onToggleTask,
+                            onOpenLink = onLinkClick,
+                            focusLine = previewFocusLine,
+                            highlightTerms = previewHighlightTerms,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    EditorMode.Preview -> PreviewPane(
+                        title = state.title.ifBlank { "未命名笔记" },
                         content = state.content,
                         imageResolver = imageResolver,
                         onToggleTask = onToggleTask,
                         onOpenLink = onLinkClick,
-                        focusLine = state.focusLine,
-                        highlightTerms = state.highlightTerms,
-                        modifier = Modifier.weight(1f),
+                        focusLine = previewFocusLine,
+                        highlightTerms = previewHighlightTerms,
                     )
                 }
-                EditorMode.Preview -> PreviewPane(
-                    title = state.title.ifBlank { "未命名笔记" },
-                    content = state.content,
-                    imageResolver = imageResolver,
-                    onToggleTask = onToggleTask,
-                    onOpenLink = onLinkClick,
-                    focusLine = state.focusLine,
-                    highlightTerms = state.highlightTerms,
-                )
             }
         }
     }
@@ -620,6 +709,84 @@ private fun ExportOption(title: String, description: String, onClick: () -> Unit
 }
 
 @Composable
+private fun FindBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    matchCount: Int,
+    currentIndex: Int,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(tonalElevation = 2.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .weight(1f)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                decorationBox = { inner ->
+                    Box {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "在笔记中查找…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+            Spacer(Modifier.width(8.dp))
+            if (query.isNotBlank()) {
+                Text(
+                    text = if (matchCount == 0) "无匹配" else "${currentIndex + 1}/$matchCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onPrevious, enabled = matchCount > 0) {
+                Icon(imageVector = Icons.Filled.KeyboardArrowUp, contentDescription = "上一个")
+            }
+            IconButton(onClick = onNext, enabled = matchCount > 0) {
+                Icon(imageVector = Icons.Filled.KeyboardArrowDown, contentDescription = "下一个")
+            }
+            IconButton(onClick = onClose) {
+                Icon(imageVector = Icons.Filled.Close, contentDescription = "关闭查找")
+            }
+        }
+    }
+}
+
+private class FindHighlightTransformation(
+    private val query: String,
+    private val background: Color,
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val matches = NoteFind.matches(text.text, query)
+        if (matches.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
+        val highlighted = buildAnnotatedString {
+            append(text)
+            for (match in matches) {
+                addStyle(SpanStyle(background = background), match.start, match.end)
+            }
+        }
+        return TransformedText(highlighted, OffsetMapping.Identity)
+    }
+}
+
+@Composable
 private fun EditPane(
     title: String,
     onTitleChange: (String) -> Unit,
@@ -631,8 +798,17 @@ private fun EditPane(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onPickImage: () -> Unit,
+    highlightQuery: String,
+    highlightBackground: Color,
     modifier: Modifier = Modifier,
 ) {
+    val visualTransformation = remember(highlightQuery, highlightBackground) {
+        if (highlightQuery.isBlank()) {
+            VisualTransformation.None
+        } else {
+            FindHighlightTransformation(highlightQuery, highlightBackground)
+        }
+    }
     Column(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -669,6 +845,7 @@ private fun EditPane(
             BasicTextField(
                 value = contentField,
                 onValueChange = onContentFieldChange,
+                visualTransformation = visualTransformation,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                     lineHeight = 26.sp,
