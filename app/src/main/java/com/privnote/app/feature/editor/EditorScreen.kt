@@ -130,8 +130,9 @@ fun EditorRoute(
                 viewModel.consumeLinkAction()
             }
             is LinkAction.Missing -> {
-                snackbarHostState.showSnackbar("未找到笔记：${action.destination}")
+                val message = "未找到笔记：${action.destination}"
                 viewModel.consumeLinkAction()
+                scope.launch { snackbarHostState.showSnackbar(message) }
             }
         }
     }
