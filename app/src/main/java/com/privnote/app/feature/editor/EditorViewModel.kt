@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.privnote.app.core.data.FileNames
 import com.privnote.app.core.data.FileNoteStore
 import com.privnote.app.core.data.LinkTarget
+import com.privnote.app.core.data.NoteExportFormat
 import com.privnote.app.core.data.NoteRepository
 import com.privnote.app.core.model.Note
 import com.privnote.app.core.model.NoteText
@@ -218,6 +219,19 @@ class EditorViewModel @Inject constructor(
 
     fun consumeLinkAction() {
         _state.update { it.copy(linkAction = null) }
+    }
+
+    fun exportNote(uri: Uri, format: NoteExportFormat) {
+        viewModelScope.launch {
+            val message = runCatching {
+                val bytes = repository.exportNote(noteId, format) ?: error("笔记不存在")
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("无法写入所选文件")
+                }
+                "已导出为 .${format.extension}"
+            }.getOrElse { "导出失败：${it.message ?: "未知错误"}" }
+            _state.update { it.copy(message = message) }
+        }
     }
 
     private suspend fun storeImage(uri: Uri): String {

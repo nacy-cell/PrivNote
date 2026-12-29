@@ -36,6 +36,7 @@ class NoteRepository @Inject constructor(
     private val semanticIndex: SemanticIndexManager,
 ) {
     private val archive = NoteArchive(store)
+    private val htmlExporter = NoteHtmlExporter(store)
     private val _folders = MutableStateFlow<List<String>>(emptyList())
     val folders: StateFlow<List<String>> = _folders.asStateFlow()
 
@@ -210,6 +211,16 @@ class NoteRepository @Inject constructor(
 
     suspend fun exportAllZip(): ByteArray = withContext(Dispatchers.IO) {
         archive.exportZip(store.scan())
+    }
+
+    suspend fun exportNote(noteId: String, format: NoteExportFormat): ByteArray? = withContext(Dispatchers.IO) {
+        val entity = dao.getById(noteId) ?: return@withContext null
+        val note = store.read(entity.relPath) ?: return@withContext null
+        when (format) {
+            NoteExportFormat.Markdown -> archive.exportMarkdown(note).toByteArray(Charsets.UTF_8)
+            NoteExportFormat.MarkdownZip -> archive.exportZip(listOf(note))
+            NoteExportFormat.Html -> htmlExporter.render(note).toByteArray(Charsets.UTF_8)
+        }
     }
 
     suspend fun saveAttachment(noteId: String, fileName: String, bytes: ByteArray): String =

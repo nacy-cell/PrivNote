@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DataObject
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -84,6 +85,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privnote.app.core.markdown.MarkdownView
+import com.privnote.app.core.data.FileNames
+import com.privnote.app.core.data.NoteExportFormat
 import com.privnote.app.ui.components.FolderPickerDialog
 import kotlinx.coroutines.launch
 import java.io.File
@@ -99,6 +102,21 @@ fun EditorRoute(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var externalLink by remember { mutableStateOf<String?>(null) }
+    val markdownExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(NoteExportFormat.Markdown.mimeType),
+    ) { uri ->
+        if (uri != null) viewModel.exportNote(uri, NoteExportFormat.Markdown)
+    }
+    val zipExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(NoteExportFormat.MarkdownZip.mimeType),
+    ) { uri ->
+        if (uri != null) viewModel.exportNote(uri, NoteExportFormat.MarkdownZip)
+    }
+    val htmlExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(NoteExportFormat.Html.mimeType),
+    ) { uri ->
+        if (uri != null) viewModel.exportNote(uri, NoteExportFormat.Html)
+    }
     DisposableEffect(Unit) {
         onDispose { viewModel.flush() }
     }
@@ -161,6 +179,15 @@ fun EditorRoute(
         onCreateFolder = viewModel::createFolder,
         onSetTags = viewModel::setTags,
         onDelete = viewModel::delete,
+        onExport = { format ->
+            val name = FileNames.sanitizeSegment(state.title.ifBlank { "未命名笔记" })
+            val fileName = "$name.${format.extension}"
+            when (format) {
+                NoteExportFormat.Markdown -> markdownExportLauncher.launch(fileName)
+                NoteExportFormat.MarkdownZip -> zipExportLauncher.launch(fileName)
+                NoteExportFormat.Html -> htmlExportLauncher.launch(fileName)
+            }
+        },
     )
 
     externalLink?.let { url ->
@@ -205,6 +232,7 @@ fun EditorScreen(
     onCreateFolder: (String) -> Unit,
     onSetTags: (String) -> Unit,
     onDelete: () -> Unit,
+    onExport: (NoteExportFormat) -> Unit,
 ) {
     if (!state.loaded) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -230,6 +258,7 @@ fun EditorScreen(
     var modeMenuOpen by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
     var showTagsDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
     var imageSelection by remember { mutableStateOf<TextRange?>(null) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onImportImage(uri)
@@ -400,6 +429,14 @@ fun EditorScreen(
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text("导出笔记") },
+                                leadingIcon = { Icon(imageVector = Icons.Filled.FileUpload, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    showExportDialog = true
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("删除") },
                                 leadingIcon = { Icon(imageVector = Icons.Outlined.Delete, contentDescription = null) },
                                 onClick = {
@@ -492,6 +529,44 @@ fun EditorScreen(
         )
     }
 
+    if (showExportDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            title = { Text("导出笔记") },
+            text = {
+                Column {
+                    ExportOption(
+                        title = "Markdown（.md）",
+                        description = "仅导出 Markdown 源文件",
+                        onClick = {
+                            showExportDialog = false
+                            onExport(NoteExportFormat.Markdown)
+                        },
+                    )
+                    ExportOption(
+                        title = "Markdown + 附件（.zip）",
+                        description = "包含笔记引用的本地图片",
+                        onClick = {
+                            showExportDialog = false
+                            onExport(NoteExportFormat.MarkdownZip)
+                        },
+                    )
+                    ExportOption(
+                        title = "HTML（自包含）",
+                        description = "内联样式，图片以 Base64 内嵌",
+                        onClick = {
+                            showExportDialog = false
+                            onExport(NoteExportFormat.Html)
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showExportDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
     if (showTagsDialog) {
         var tagsText by remember { mutableStateOf(state.tags.joinToString(", ")) }
         AlertDialog(
@@ -517,6 +592,26 @@ fun EditorScreen(
                 TextButton(onClick = { showTagsDialog = false }) { Text("取消") }
             },
         )
+    }
+}
+
+@Composable
+private fun ExportOption(title: String, description: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = description,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
