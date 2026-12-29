@@ -72,4 +72,20 @@ class MarkdownEditingTest {
         assertEquals(block, result.text)
         assertEquals(TextRange(4), result.selection)
     }
+
+    @Test
+    fun insertTableSelectsFirstCellPlaceholder() {
+        val field = TextFieldValue("intro", TextRange(5))
+        val result = MarkdownEditing.insertTable(field)
+        assertEquals("intro\n\n| 列1 | 列2 |\n| --- | --- |\n|  |  |", result.text)
+        assertEquals("列1", result.text.substring(result.selection.min, result.selection.max))
+    }
+
+    @Test
+    fun insertCodeBlockPlacesCursorBetweenFences() {
+        val field = TextFieldValue("", TextRange(0))
+        val result = MarkdownEditing.insertCodeBlock(field)
+        assertEquals("```\n\n```", result.text)
+        assertEquals(TextRange(4), result.selection)
+    }
 }

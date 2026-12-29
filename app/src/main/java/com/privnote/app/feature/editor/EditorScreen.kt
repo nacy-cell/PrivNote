@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
@@ -651,6 +653,12 @@ private fun FormatToolbar(
             }
             IconButton(onClick = onPickImage) {
                 Icon(imageVector = Icons.Outlined.Image, contentDescription = "插入图片")
+            }
+            IconButton(onClick = { onAction { MarkdownEditing.insertTable(it) } }) {
+                Icon(imageVector = Icons.Filled.TableChart, contentDescription = "表格")
+            }
+            IconButton(onClick = { onAction { MarkdownEditing.insertCodeBlock(it) } }) {
+                Icon(imageVector = Icons.Filled.DataObject, contentDescription = "代码块")
             }
             Text(
                 text = "$words 字",

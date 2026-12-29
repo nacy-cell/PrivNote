@@ -1,6 +1,10 @@
 package com.privnote.app.core.markdown
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.BitmapFactory
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,10 +26,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.WrapText
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.LinkAnnotation
@@ -94,6 +102,10 @@ private const val MAX_IMAGE_DIMENSION = 1600
 private data class MarkdownPalette(
     val codeBackground: Color,
     val codeText: Color,
+    val codeKeyword: Color,
+    val codeString: Color,
+    val codeComment: Color,
+    val codeNumber: Color,
     val link: Color,
     val quoteBar: Color,
     val muted: Color,
@@ -123,6 +135,10 @@ fun MarkdownView(
     val palette = MarkdownPalette(
         codeBackground = colors.surfaceVariant,
         codeText = colors.onSurfaceVariant,
+        codeKeyword = colors.primary,
+        codeString = colors.tertiary,
+        codeComment = colors.onSurfaceVariant.copy(alpha = 0.65f),
+        codeNumber = colors.secondary,
         link = colors.primary,
         quoteBar = colors.primary.copy(alpha = 0.6f),
         muted = colors.onSurfaceVariant,
@@ -153,14 +169,14 @@ private fun BlockView(node: Node, ctx: RenderContext) {
         }
         is BulletList -> ListView(node, ctx, ordered = false)
         is OrderedList -> ListView(node, ctx, ordered = true)
-        is FencedCodeBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), ctx.palette)
-        is IndentedCodeBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), ctx.palette)
+        is FencedCodeBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), node.info, ctx.palette)
+        is IndentedCodeBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), null, ctx.palette)
         is BlockQuote -> QuoteView(node, ctx)
         is ThematicBreak -> HorizontalDivider(
             modifier = Modifier.padding(vertical = 8.dp),
             color = ctx.palette.divider,
         )
-        is HtmlBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), ctx.palette)
+        is HtmlBlock -> CodeBlockView(node.literal.orEmpty().trimEnd('\n'), null, ctx.palette)
         is TableBlock -> TableView(node, ctx)
         else -> if (node.firstChild != null) {
             Column {
@@ -358,23 +374,95 @@ private fun decodeImage(file: File): ImageBitmap? {
 }
 
 @Composable
-private fun CodeBlockView(code: String, palette: MarkdownPalette) {
-    Box(
+private fun CodeBlockView(code: String, language: String?, palette: MarkdownPalette) {
+    val context = LocalContext.current
+    var wrap by remember(code) { mutableStateOf(false) }
+    val highlighted = remember(code, language, palette.codeKeyword, palette.codeString, palette.codeComment, palette.codeNumber) {
+        highlightCode(code, language, palette)
+    }
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
-            .background(palette.codeBackground, RoundedCornerShape(8.dp))
-            .horizontalScroll(rememberScrollState())
-            .padding(12.dp),
+            .background(palette.codeBackground, RoundedCornerShape(8.dp)),
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = language?.trim()?.substringBefore(' ')?.takeIf { it.isNotBlank() } ?: "代码",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.muted,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = { copyCode(context, code) },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ContentCopy,
+                    contentDescription = "复制代码",
+                    tint = palette.muted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            IconButton(
+                onClick = { wrap = !wrap },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.WrapText,
+                    contentDescription = if (wrap) "取消自动换行" else "自动换行",
+                    tint = if (wrap) palette.primary else palette.muted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
         Text(
-            text = code,
+            text = highlighted,
             fontFamily = FontFamily.Monospace,
             fontSize = 13.sp,
             lineHeight = 19.sp,
             color = palette.codeText,
+            softWrap = wrap,
+            modifier = if (wrap) {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+            },
         )
     }
+}
+
+private fun highlightCode(code: String, language: String?, palette: MarkdownPalette): AnnotatedString {
+    val spans = CodeHighlighter.highlight(code, language)
+    if (spans.isEmpty()) return AnnotatedString(code)
+    return buildAnnotatedString {
+        append(code)
+        for (span in spans) {
+            val color = when (span.kind) {
+                CodeHighlighter.Kind.Keyword -> palette.codeKeyword
+                CodeHighlighter.Kind.String -> palette.codeString
+                CodeHighlighter.Kind.Comment -> palette.codeComment
+                CodeHighlighter.Kind.Number -> palette.codeNumber
+            }
+            addStyle(SpanStyle(color = color), span.start, span.end)
+        }
+    }
+}
+
+private fun copyCode(context: Context, code: String) {
+    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    manager.setPrimaryClip(ClipData.newPlainText("代码", code))
+    Toast.makeText(context, "已复制代码", Toast.LENGTH_SHORT).show()
 }
 
 @Composable

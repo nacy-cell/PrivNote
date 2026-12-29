@@ -60,4 +60,15 @@ object MarkdownEditing {
         val cursor = start + leading.length + cursorInBlock.coerceIn(0, block.length)
         return TextFieldValue(before + inserted + after, TextRange(cursor))
     }
+
+    fun insertTable(field: TextFieldValue): TextFieldValue {
+        val table = "| 列1 | 列2 |\n| --- | --- |\n|  |  |"
+        val result = insertBlock(field, table, cursorInBlock = 2)
+        val start = result.selection.start
+        return result.copy(selection = TextRange(start, start + 2))
+    }
+
+    fun insertCodeBlock(field: TextFieldValue): TextFieldValue {
+        return insertBlock(field, "```\n\n```", cursorInBlock = 4)
+    }
 }
