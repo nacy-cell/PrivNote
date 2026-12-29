@@ -18,6 +18,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
@@ -113,6 +115,8 @@ fun EditorRoute(
         },
         onTitleChange = viewModel::onTitleChange,
         onContentChange = viewModel::onContentChange,
+        onUndo = viewModel::undo,
+        onRedo = viewModel::redo,
         onSetMode = viewModel::setMode,
         onToggleTask = viewModel::toggleTask,
         onSetPinned = viewModel::setPinned,
@@ -130,7 +134,9 @@ fun EditorScreen(
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
     onTitleChange: (String) -> Unit,
-    onContentChange: (String) -> Unit,
+    onContentChange: (String, Boolean) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onSetMode: (EditorMode) -> Unit,
     onToggleTask: (Int) -> Unit,
     onSetPinned: (Boolean) -> Unit,
@@ -334,7 +340,7 @@ fun EditorScreen(
         ) {
             val onFieldChange: (TextFieldValue) -> Unit = { updated ->
                 contentField = updated
-                onContentChange(updated.text)
+                onContentChange(updated.text, updated.composition != null)
             }
             when (state.mode) {
                 EditorMode.Edit -> EditPane(
@@ -343,6 +349,10 @@ fun EditorScreen(
                     contentField = contentField,
                     onContentFieldChange = onFieldChange,
                     words = state.words,
+                    canUndo = state.canUndo,
+                    canRedo = state.canRedo,
+                    onUndo = onUndo,
+                    onRedo = onRedo,
                 )
                 EditorMode.Split -> Column(modifier = Modifier.fillMaxSize()) {
                     EditPane(
@@ -351,6 +361,10 @@ fun EditorScreen(
                         contentField = contentField,
                         onContentFieldChange = onFieldChange,
                         words = state.words,
+                        canUndo = state.canUndo,
+                        canRedo = state.canRedo,
+                        onUndo = onUndo,
+                        onRedo = onRedo,
                         modifier = Modifier.weight(1f),
                     )
                     HorizontalDivider()
@@ -421,6 +435,10 @@ private fun EditPane(
     contentField: TextFieldValue,
     onContentFieldChange: (TextFieldValue) -> Unit,
     words: Int,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -483,6 +501,10 @@ private fun EditPane(
         }
         FormatToolbar(
             words = words,
+            canUndo = canUndo,
+            canRedo = canRedo,
+            onUndo = onUndo,
+            onRedo = onRedo,
             onAction = { transform -> onContentFieldChange(transform(contentField)) },
         )
     }
@@ -491,6 +513,10 @@ private fun EditPane(
 @Composable
 private fun FormatToolbar(
     words: Int,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onAction: ((TextFieldValue) -> TextFieldValue) -> Unit,
 ) {
     Surface(tonalElevation = 3.dp, shadowElevation = 2.dp) {
@@ -501,6 +527,12 @@ private fun FormatToolbar(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            IconButton(onClick = onUndo, enabled = canUndo) {
+                Icon(imageVector = Icons.AutoMirrored.Filled.Undo, contentDescription = "撤销")
+            }
+            IconButton(onClick = onRedo, enabled = canRedo) {
+                Icon(imageVector = Icons.AutoMirrored.Filled.Redo, contentDescription = "重做")
+            }
             IconButton(onClick = { onAction { MarkdownEditing.wrap(it, "**", "**", "加粗文字") } }) {
                 Icon(imageVector = Icons.Filled.FormatBold, contentDescription = "加粗")
             }

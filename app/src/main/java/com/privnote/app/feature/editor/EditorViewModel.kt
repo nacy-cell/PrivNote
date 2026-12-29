@@ -39,6 +39,8 @@ data class EditorUiState(
     val mode: EditorMode = EditorMode.Preview,
     val words: Int = 0,
     val saved: Boolean = true,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
     val draftRecovered: Boolean = false,
     val message: String? = null,
 )
@@ -60,6 +62,8 @@ class EditorViewModel @Inject constructor(
     private var draftJob: Job? = null
     private var saveJob: Job? = null
     private var deleting = false
+    private val history = EditHistory()
+    private var composing = false
 
     init {
         viewModelScope.launch {
@@ -102,10 +106,32 @@ class EditorViewModel @Inject constructor(
         scheduleSave()
     }
 
-    fun onContentChange(value: String) {
-        if (value == _state.value.content) return
-        _state.update { it.copy(content = value, words = NoteText.wordCount(value), saved = false) }
-        scheduleSave()
+    fun onContentChange(value: String, composing: Boolean = false) {
+        val current = _state.value.content
+        if (value == current) return
+        val wasComposing = this.composing
+        if (!wasComposing) {
+            history.record(current, value, System.currentTimeMillis())
+        }
+        if (wasComposing && !composing) {
+            history.breakCoalescing()
+        }
+        this.composing = composing
+        applyContent(value)
+    }
+
+    fun undo() {
+        if (deleting) return
+        composing = false
+        val restored = history.undo(_state.value.content) ?: return
+        applyContent(restored)
+    }
+
+    fun redo() {
+        if (deleting) return
+        composing = false
+        val restored = history.redo(_state.value.content) ?: return
+        applyContent(restored)
     }
 
     fun setMode(mode: EditorMode) {
@@ -121,7 +147,21 @@ class EditorViewModel @Inject constructor(
         val markerStart = match.range.first + match.groupValues[1].length
         val replacement = if (match.groupValues[2] == " ") "x" else " "
         lines[lineIndex] = line.substring(0, markerStart) + "[$replacement]" + line.substring(match.range.last + 1)
+        composing = false
         onContentChange(lines.joinToString("\n"))
+    }
+
+    private fun applyContent(value: String) {
+        _state.update {
+            it.copy(
+                content = value,
+                words = NoteText.wordCount(value),
+                saved = false,
+                canUndo = history.canUndo,
+                canRedo = history.canRedo,
+            )
+        }
+        scheduleSave()
     }
 
     fun dismissDraftRecovered() {
