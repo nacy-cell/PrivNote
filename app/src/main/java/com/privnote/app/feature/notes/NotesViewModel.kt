@@ -197,6 +197,13 @@ class NotesViewModel @Inject constructor(
     }
 
     private fun importSummary(result: ArchiveImportResult): String {
+        if (result.imported == 0 && result.skippedDuplicates == 0) {
+            return if (result.skipped > 0) {
+                "没有可导入的 Markdown 内容，跳过 ${result.skipped} 项"
+            } else {
+                "没有可导入的 Markdown 内容"
+            }
+        }
         val parts = mutableListOf<String>()
         when {
             result.created > 0 && result.updated > 0 -> parts.add("新增 ${result.created} 篇，更新 ${result.updated} 篇")
@@ -206,7 +213,7 @@ class NotesViewModel @Inject constructor(
         if (result.skippedDuplicates > 0) parts.add("跳过 ${result.skippedDuplicates} 篇重复笔记")
         if (result.assets > 0) parts.add("含 ${result.assets} 个附件")
         if (result.skipped > 0) parts.add("跳过 ${result.skipped} 项")
-        return if (parts.isEmpty()) "没有可导入的 Markdown 内容" else parts.joinToString("，")
+        return parts.joinToString("，")
     }
 
     fun exportTo(uri: Uri) {
