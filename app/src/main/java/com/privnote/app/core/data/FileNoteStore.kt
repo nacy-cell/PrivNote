@@ -35,6 +35,10 @@ class FileNoteStore(root: File) {
         if (!notesDir.isDirectory) return emptyList()
         return notesDir.walkTopDown()
             .filter { it.isDirectory && it != notesDir }
+            .filter { dir ->
+                val files = dir.walkTopDown().filter { it != dir && it.isFile }.toList()
+                files.isEmpty() || files.any { it.isNoteFile() }
+            }
             .map { it.relativeTo(notesDir).invariantSeparatorsPath }
             .filter { path -> path.isNotBlank() && path.split('/').none { it.startsWith(".") } }
             .distinct()
@@ -85,13 +89,14 @@ class FileNoteStore(root: File) {
         tags: List<String> = emptyList(),
         pinned: Boolean = false,
         now: Long = System.currentTimeMillis(),
+        id: String? = null,
     ): Note {
         val cleanTitle = title.ifBlank { DEFAULT_TITLE }
         val cleanFolder = FileNames.sanitizeFolder(folder)
         val dir = dirFor(notesDir, cleanFolder)
         val fileName = FileNames.uniqueFileName(dir, FileNames.fileNameFor(cleanTitle))
         val meta = NoteMeta(
-            id = Ids.newId(now),
+            id = id?.trim()?.takeIf { it.isNotEmpty() } ?: Ids.newId(now),
             title = cleanTitle,
             folder = cleanFolder,
             tags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
@@ -257,6 +262,43 @@ class FileNoteStore(root: File) {
         val finalName = FileNames.uniqueName(dir, safeName)
         writeAtomically(File(dir, finalName), bytes)
         return "attachments/$noteId/$finalName"
+    }
+
+    fun importNoteAsset(folder: String, relativePath: String, bytes: ByteArray): Boolean {
+        val normalized = relativePath.replace('\\', '/')
+        val dir = normalized.substringBeforeLast('/', "")
+        val fileName = normalized.substringAfterLast('/')
+        if (fileName.isBlank()) return false
+        val targetFolder = FileNames.sanitizeFolder(
+            listOf(folder, dir).filter { it.isNotBlank() }.joinToString("/"),
+        )
+        val rel = if (targetFolder.isEmpty()) fileName else "$targetFolder/$fileName"
+        val file = resolveInside(notesDir, rel) ?: return false
+        writeAtomically(file, bytes)
+        return true
+    }
+
+    fun importAttachmentEntry(relativePath: String, bytes: ByteArray): Boolean {
+        val normalized = relativePath.replace('\\', '/')
+        if (!normalized.startsWith("attachments/")) return false
+        val inner = normalized.removePrefix("attachments/")
+        val file = resolveInside(attachmentsDir, inner) ?: return false
+        writeAtomically(file, bytes)
+        return true
+    }
+
+    fun resolveLocalReference(note: Note, destination: String): File? {
+        val path = destination.trim()
+        if (path.isEmpty() || path.contains("://") || path.startsWith("data:")) return null
+        val base = root.canonicalFile
+        val prefix = base.path + File.separator
+        return listOf(
+            File(base, path),
+            File(base, "notes/${note.meta.folder}/$path"),
+            File(base, "notes/$path"),
+            File(base, "attachments/${note.meta.id}/$path"),
+        ).mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
+            .firstOrNull { it.isFile && it.path.startsWith(prefix) }
     }
 
     private fun readFile(file: File, baseDir: File): Note? {

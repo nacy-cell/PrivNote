@@ -238,8 +238,12 @@ class NoteRepository @Inject constructor(
         }
     }
 
-    suspend fun importArchive(bytes: ByteArray, folder: String = ""): ArchiveImportResult = withContext(Dispatchers.IO) {
-        val result = archive.import(bytes, folder)
+    suspend fun importArchive(
+        bytes: ByteArray,
+        folder: String = "",
+        conflict: ImportConflictStrategy = ImportConflictStrategy.KeepBoth,
+    ): ArchiveImportResult = withContext(Dispatchers.IO) {
+        val result = archive.import(bytes, folder, conflict)
         for (note in result.notes) {
             dao.upsert(note.meta.toEntity())
             indexNote(note)

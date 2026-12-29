@@ -51,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.privnote.app.core.data.ImportConflictStrategy
 import com.privnote.app.core.data.NoteEntity
 import com.privnote.app.ui.components.CreateFolderDialog
 import com.privnote.app.ui.components.FolderPickerDialog
@@ -101,8 +103,9 @@ fun NotesRoute(
             viewModel.consumeMessage()
         }
     }
+    var pendingImportStrategy by remember { mutableStateOf(ImportConflictStrategy.KeepBoth) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.importFrom(uri)
+        if (uri != null) viewModel.importFrom(uri, pendingImportStrategy)
     }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) viewModel.exportTo(uri)
@@ -121,7 +124,10 @@ fun NotesRoute(
         onDeleteFolder = viewModel::deleteFolder,
         onOpenSearch = onOpenSearch,
         onOpenTrash = onOpenTrash,
-        onImport = { importLauncher.launch(arrayOf("text/*", "application/zip", "application/octet-stream")) },
+        onImport = { strategy ->
+            pendingImportStrategy = strategy
+            importLauncher.launch(arrayOf("text/*", "application/zip", "application/octet-stream"))
+        },
         onExport = {
             val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
             exportLauncher.launch("privnote-backup-$stamp.zip")
@@ -145,10 +151,12 @@ fun NotesScreen(
     onDeleteFolder: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenTrash: () -> Unit,
-    onImport: () -> Unit,
+    onImport: (ImportConflictStrategy) -> Unit,
     onExport: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var importStrategy by remember { mutableStateOf(ImportConflictStrategy.KeepBoth) }
     var showCreateFolder by remember { mutableStateOf(false) }
     var createFolderParent by remember { mutableStateOf("") }
     var renameFolderTarget by remember { mutableStateOf<String?>(null) }
@@ -239,7 +247,7 @@ fun NotesScreen(
                                     leadingIcon = { Icon(imageVector = Icons.Filled.FileDownload, contentDescription = null) },
                                     onClick = {
                                         menuOpen = false
-                                        onImport()
+                                        showImportDialog = true
                                     },
                                 )
                                 DropdownMenuItem(
@@ -308,6 +316,65 @@ fun NotesScreen(
                 }
             }
         }
+    }
+
+    if (showImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            title = { Text("导入笔记") },
+            text = {
+                Column {
+                    Text(
+                        text = "遇到同名笔记时：",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ImportConflictStrategy.entries.forEach { strategy ->
+                        val label = when (strategy) {
+                            ImportConflictStrategy.Skip -> "跳过"
+                            ImportConflictStrategy.Overwrite -> "覆盖"
+                            ImportConflictStrategy.KeepBoth -> "保留两份"
+                        }
+                        val description = when (strategy) {
+                            ImportConflictStrategy.Skip -> "保留现有笔记，不导入重复项"
+                            ImportConflictStrategy.Overwrite -> "用导入内容替换同名笔记"
+                            ImportConflictStrategy.KeepBoth -> "将导入内容另存为新笔记"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { importStrategy = strategy }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = importStrategy == strategy,
+                                onClick = { importStrategy = strategy },
+                            )
+                            Column(modifier = Modifier.padding(start = 4.dp)) {
+                                Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    text = description,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showImportDialog = false
+                        onImport(importStrategy)
+                    },
+                ) { Text("选择文件") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportDialog = false }) { Text("取消") }
+            },
+        )
     }
 
     if (showCreateFolder) {

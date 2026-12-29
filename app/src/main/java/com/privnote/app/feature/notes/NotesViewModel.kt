@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.privnote.app.core.ai.SemanticIndexManager
+import com.privnote.app.core.data.ArchiveImportResult
+import com.privnote.app.core.data.ImportConflictStrategy
 import com.privnote.app.core.data.NoteEntity
 import com.privnote.app.core.data.NoteRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -179,24 +181,32 @@ class NotesViewModel @Inject constructor(
         }
     }
 
-    fun importFrom(uri: Uri) {
+    fun importFrom(uri: Uri, conflict: ImportConflictStrategy = ImportConflictStrategy.KeepBoth) {
         val folder = (uiState.value.filter as? NoteFilter.Folder)?.path.orEmpty()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                         ?: error("无法读取所选文件")
-                    val imported = repository.importArchive(bytes, folder)
-                    if (imported.imported == 0) {
-                        "没有可导入的 Markdown 内容"
-                    } else {
-                        val suffix = if (imported.skipped > 0) "，跳过 ${imported.skipped} 项" else ""
-                        "已导入 ${imported.imported} 篇笔记$suffix"
-                    }
+                    val imported = repository.importArchive(bytes, folder, conflict)
+                    importSummary(imported)
                 }.getOrElse { "导入失败：${it.message ?: "未知错误"}" }
             }
             _message.value = result
         }
+    }
+
+    private fun importSummary(result: ArchiveImportResult): String {
+        val parts = mutableListOf<String>()
+        when {
+            result.created > 0 && result.updated > 0 -> parts.add("新增 ${result.created} 篇，更新 ${result.updated} 篇")
+            result.created > 0 -> parts.add("已导入 ${result.created} 篇笔记")
+            result.updated > 0 -> parts.add("已更新 ${result.updated} 篇笔记")
+        }
+        if (result.skippedDuplicates > 0) parts.add("跳过 ${result.skippedDuplicates} 篇重复笔记")
+        if (result.assets > 0) parts.add("含 ${result.assets} 个附件")
+        if (result.skipped > 0) parts.add("跳过 ${result.skipped} 项")
+        return if (parts.isEmpty()) "没有可导入的 Markdown 内容" else parts.joinToString("，")
     }
 
     fun exportTo(uri: Uri) {
