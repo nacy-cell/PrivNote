@@ -263,4 +263,25 @@ class FileNoteStoreTest {
         assertTrue(runCatching { store.createFolder("///") }.isFailure)
         assertTrue(runCatching { store.renameFolder("a b/c", "  ") }.isFailure)
     }
+
+    @Test
+    fun attachmentsAreSavedUnderNoteDirectoryWithUniqueNames() {
+        val store = store()
+        val first = store.saveAttachment("note-1", "照片.png", byteArrayOf(1, 2, 3))
+        val second = store.saveAttachment("note-1", "照片.png", byteArrayOf(4, 5))
+        assertEquals("attachments/note-1/照片.png", first)
+        assertEquals("attachments/note-1/照片 2.png", second)
+        assertTrue(File(store.root, first).readBytes().contentEquals(byteArrayOf(1, 2, 3)))
+        assertTrue(File(store.root, second).readBytes().contentEquals(byteArrayOf(4, 5)))
+    }
+
+    @Test
+    fun attachmentNamesAreSanitized() {
+        val store = store()
+        val path = store.saveAttachment("note-1", "../evil:name?.JPG", byteArrayOf(1))
+        assertEquals("attachments/note-1/evil name.jpg", path)
+        assertFalse(File(store.root, "../evil").exists())
+        val noExt = store.saveAttachment("note-1", "noext", byteArrayOf(1))
+        assertEquals("attachments/note-1/noext.png", noExt)
+    }
 }

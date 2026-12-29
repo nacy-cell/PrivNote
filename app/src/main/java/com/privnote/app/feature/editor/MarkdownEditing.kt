@@ -39,4 +39,25 @@ object MarkdownEditing {
             TextFieldValue(newText, TextRange(selectionStart + prefix.length))
         }
     }
+
+    fun insertBlock(field: TextFieldValue, block: String, cursorInBlock: Int = block.length): TextFieldValue {
+        val text = field.text
+        val start = field.selection.min.coerceIn(0, text.length)
+        val end = field.selection.max.coerceIn(0, text.length)
+        val before = text.substring(0, start)
+        val after = text.substring(end)
+        val leading = when {
+            before.isEmpty() || before.endsWith("\n\n") -> ""
+            before.endsWith("\n") -> "\n"
+            else -> "\n\n"
+        }
+        val trailing = when {
+            after.isEmpty() || after.startsWith("\n\n") -> ""
+            after.startsWith("\n") -> "\n"
+            else -> "\n\n"
+        }
+        val inserted = leading + block + trailing
+        val cursor = start + leading.length + cursorInBlock.coerceIn(0, block.length)
+        return TextFieldValue(before + inserted + after, TextRange(cursor))
+    }
 }

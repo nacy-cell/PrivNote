@@ -1,5 +1,8 @@
 package com.privnote.app.feature.editor
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,6 +12,7 @@ import com.privnote.app.core.data.NoteRepository
 import com.privnote.app.core.model.Note
 import com.privnote.app.core.model.NoteText
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +25,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import javax.inject.Inject
 
 enum class EditorMode { Preview, Edit, Split }
@@ -41,6 +49,7 @@ data class EditorUiState(
     val saved: Boolean = true,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val pendingImage: String? = null,
     val draftRecovered: Boolean = false,
     val message: String? = null,
 )
@@ -49,6 +58,7 @@ private val taskMarker = Regex("^(\\s*(?:[-*+]|\\d+\\.)\\s+)\\[([ xX])\\]")
 
 @HiltViewModel
 class EditorViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val repository: NoteRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
@@ -168,6 +178,69 @@ class EditorViewModel @Inject constructor(
         _state.update { it.copy(draftRecovered = false) }
     }
 
+    fun importImage(uri: Uri) {
+        viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) { storeImage(uri) }
+            }
+            result.onSuccess { path ->
+                _state.update { it.copy(pendingImage = path) }
+            }.onFailure { error ->
+                _state.update { it.copy(message = error.message ?: "插入图片失败") }
+            }
+        }
+    }
+
+    fun consumePendingImage() {
+        _state.update { it.copy(pendingImage = null) }
+    }
+
+    private suspend fun storeImage(uri: Uri): String {
+        val resolver = context.contentResolver
+        val displayName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "image"
+        val baseName = displayName.substringAfterLast('/').substringAfterLast('\\')
+        val fileName = if (baseName.contains('.')) baseName else "$baseName.${extensionFor(resolver.getType(uri), baseName)}"
+        val input = resolver.openInputStream(uri) ?: throw IOException("无法读取所选图片")
+        val bytes = input.use { readBounded(it) }
+        return repository.saveAttachment(noteId, fileName, bytes)
+    }
+
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+
+    private fun extensionFor(mime: String?, name: String): String {
+        val fromMime = when (mime?.lowercase()) {
+            "image/jpeg", "image/jpg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            "image/bmp", "image/x-ms-bmp" -> "bmp"
+            "image/heic" -> "heic"
+            "image/heif" -> "heif"
+            else -> null
+        }
+        if (fromMime != null) return fromMime
+        val extension = name.substringAfterLast('.', "").lowercase().filter { it.isLetterOrDigit() }
+        return extension.ifEmpty { "png" }
+    }
+
+    private fun readBounded(input: InputStream): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > MAX_IMAGE_BYTES) throw IOException("图片过大，上限 20MB")
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
     fun setPinned(pinned: Boolean) {
         _state.update { it.copy(pinned = pinned, saved = false) }
         scheduleSave()
@@ -273,5 +346,9 @@ class EditorViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    companion object {
+        private const val MAX_IMAGE_BYTES = 20 * 1024 * 1024
     }
 }

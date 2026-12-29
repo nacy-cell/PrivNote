@@ -40,4 +40,36 @@ class MarkdownEditingTest {
         assertEquals("## title", result.text)
         assertEquals(TextRange(3), result.selection)
     }
+
+    @Test
+    fun insertBlockIntoEmptyDocument() {
+        val field = TextFieldValue("", TextRange(0))
+        val result = MarkdownEditing.insertBlock(field, "![a](attachments/id/a.png)")
+        assertEquals("![a](attachments/id/a.png)", result.text)
+        assertEquals(TextRange(result.text.length), result.selection)
+    }
+
+    @Test
+    fun insertBlockSeparatesFromSurroundingText() {
+        val field = TextFieldValue("beforeafter", TextRange(6))
+        val result = MarkdownEditing.insertBlock(field, "![a](a.png)")
+        assertEquals("before\n\n![a](a.png)\n\nafter", result.text)
+        assertEquals(TextRange(6 + 2 + "![a](a.png)".length), result.selection)
+    }
+
+    @Test
+    fun insertBlockKeepsExistingNewlines() {
+        val field = TextFieldValue("line\n", TextRange(5))
+        val result = MarkdownEditing.insertBlock(field, "![a](a.png)")
+        assertEquals("line\n\n![a](a.png)", result.text)
+    }
+
+    @Test
+    fun insertBlockPlacesCursorInsideBlock() {
+        val block = "```\n\n```"
+        val field = TextFieldValue("", TextRange(0))
+        val result = MarkdownEditing.insertBlock(field, block, cursorInBlock = 4)
+        assertEquals(block, result.text)
+        assertEquals(TextRange(4), result.selection)
+    }
 }

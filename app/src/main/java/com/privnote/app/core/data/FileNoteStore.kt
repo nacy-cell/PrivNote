@@ -250,6 +250,15 @@ class FileNoteStore(root: File) {
 
     fun createAttachmentDir(noteId: String): File = File(attachmentsDir, noteId).also { it.mkdirs() }
 
+    fun saveAttachment(noteId: String, fileName: String, bytes: ByteArray): String {
+        if (bytes.isEmpty()) throw IOException("图片内容为空")
+        val dir = createAttachmentDir(noteId)
+        val safeName = FileNames.attachmentFileName(fileName)
+        val finalName = FileNames.uniqueName(dir, safeName)
+        writeAtomically(File(dir, finalName), bytes)
+        return "attachments/$noteId/$finalName"
+    }
+
     private fun readFile(file: File, baseDir: File): Note? {
         if (!file.isFile) return null
         val canonicalBase = runCatching { baseDir.canonicalFile }.getOrNull() ?: return null
@@ -318,12 +327,15 @@ class FileNoteStore(root: File) {
         }
     }
 
-    private fun writeAtomically(target: File, content: String) {
+    private fun writeAtomically(target: File, content: String) =
+        writeAtomically(target, content.toByteArray(Charsets.UTF_8))
+
+    private fun writeAtomically(target: File, bytes: ByteArray) {
         target.parentFile?.mkdirs()
         val tmp = File(target.parentFile, ".${target.name}.${System.nanoTime()}.tmp")
         try {
             FileOutputStream(tmp).use { out ->
-                out.write(content.toByteArray(Charsets.UTF_8))
+                out.write(bytes)
                 out.flush()
                 out.fd.sync()
             }

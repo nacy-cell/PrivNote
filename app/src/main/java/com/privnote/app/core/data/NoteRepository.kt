@@ -212,6 +212,11 @@ class NoteRepository @Inject constructor(
         archive.exportZip(store.scan())
     }
 
+    suspend fun saveAttachment(noteId: String, fileName: String, bytes: ByteArray): String =
+        withContext(Dispatchers.IO) {
+            store.saveAttachment(noteId, fileName, bytes)
+        }
+
     suspend fun importArchive(bytes: ByteArray, folder: String = ""): ArchiveImportResult = withContext(Dispatchers.IO) {
         val result = archive.import(bytes, folder)
         for (note in result.notes) {

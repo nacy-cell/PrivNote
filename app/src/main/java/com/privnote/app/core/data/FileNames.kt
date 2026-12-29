@@ -36,14 +36,30 @@ object FileNames {
             .filter { it.isNotEmpty() && it != "." && it != ".." && !it.startsWith(".") }
             .joinToString("/") { sanitizeSegment(it) }
 
-    fun uniqueFileName(dir: File, desired: String): String {
+    fun uniqueFileName(dir: File, desired: String): String = uniqueName(dir, desired)
+
+    fun uniqueName(dir: File, desired: String): String {
         if (!File(dir, desired).exists()) return desired
-        val stem = desired.removeSuffix(".md")
+        val dot = desired.lastIndexOf('.')
+        val stem = if (dot > 0) desired.substring(0, dot) else desired
+        val extension = if (dot > 0) desired.substring(dot) else ""
         var counter = 2
         while (true) {
-            val candidate = "$stem $counter.md"
+            val candidate = "$stem $counter$extension"
             if (!File(dir, candidate).exists()) return candidate
             counter++
         }
+    }
+
+    fun attachmentFileName(raw: String): String {
+        val trimmed = raw.substringAfterLast('/').substringAfterLast('\\').trim()
+        val dot = trimmed.lastIndexOf('.')
+        val stemRaw = if (dot > 0) trimmed.substring(0, dot) else trimmed
+        val extRaw = if (dot > 0) trimmed.substring(dot + 1) else ""
+        val stem = stemRaw.replace(illegal, " ").replace(spaces, " ").trim().trimEnd('.').take(60).trim()
+            .ifEmpty { "image" }
+        val safeStem = if (stem.uppercase() in reserved) "_$stem" else stem
+        val extension = extRaw.lowercase().filter { it.isLetterOrDigit() }.take(8).ifEmpty { "png" }
+        return "$safeStem.$extension"
     }
 }

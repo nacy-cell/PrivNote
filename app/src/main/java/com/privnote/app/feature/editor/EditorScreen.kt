@@ -1,6 +1,10 @@
 package com.privnote.app.feature.editor
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
@@ -117,6 +122,8 @@ fun EditorRoute(
         onContentChange = viewModel::onContentChange,
         onUndo = viewModel::undo,
         onRedo = viewModel::redo,
+        onImportImage = viewModel::importImage,
+        onConsumePendingImage = viewModel::consumePendingImage,
         onSetMode = viewModel::setMode,
         onToggleTask = viewModel::toggleTask,
         onSetPinned = viewModel::setPinned,
@@ -137,6 +144,8 @@ fun EditorScreen(
     onContentChange: (String, Boolean) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    onImportImage: (Uri) -> Unit,
+    onConsumePendingImage: () -> Unit,
     onSetMode: (EditorMode) -> Unit,
     onToggleTask: (Int) -> Unit,
     onSetPinned: (Boolean) -> Unit,
@@ -169,6 +178,10 @@ fun EditorScreen(
     var modeMenuOpen by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
     var showTagsDialog by remember { mutableStateOf(false) }
+    var imageSelection by remember { mutableStateOf<TextRange?>(null) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) onImportImage(uri)
+    }
 
     LaunchedEffect(state.content) {
         if (state.content != contentField.text) {
@@ -180,6 +193,23 @@ fun EditorScreen(
                 composition = null,
             )
         }
+    }
+
+    LaunchedEffect(state.pendingImage) {
+        val path = state.pendingImage ?: return@LaunchedEffect
+        val alt = path.substringAfterLast('/').substringBeforeLast('.')
+        val snippet = "![$alt]($path)"
+        var field = contentField
+        imageSelection?.let { range ->
+            val start = range.min.coerceIn(0, field.text.length)
+            val end = range.max.coerceIn(0, field.text.length)
+            field = field.copy(selection = TextRange(start, end))
+        }
+        field = MarkdownEditing.insertBlock(field, snippet)
+        contentField = field
+        onContentChange(field.text, false)
+        imageSelection = null
+        onConsumePendingImage()
     }
 
     val filesDir = LocalContext.current.filesDir
@@ -353,6 +383,10 @@ fun EditorScreen(
                     canRedo = state.canRedo,
                     onUndo = onUndo,
                     onRedo = onRedo,
+                    onPickImage = {
+                        imageSelection = contentField.selection
+                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
                 )
                 EditorMode.Split -> Column(modifier = Modifier.fillMaxSize()) {
                     EditPane(
@@ -365,6 +399,10 @@ fun EditorScreen(
                         canRedo = state.canRedo,
                         onUndo = onUndo,
                         onRedo = onRedo,
+                        onPickImage = {
+                            imageSelection = contentField.selection
+                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
                         modifier = Modifier.weight(1f),
                     )
                     HorizontalDivider()
@@ -439,6 +477,7 @@ private fun EditPane(
     canRedo: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    onPickImage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -505,6 +544,7 @@ private fun EditPane(
             canRedo = canRedo,
             onUndo = onUndo,
             onRedo = onRedo,
+            onPickImage = onPickImage,
             onAction = { transform -> onContentFieldChange(transform(contentField)) },
         )
     }
@@ -517,6 +557,7 @@ private fun FormatToolbar(
     canRedo: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    onPickImage: () -> Unit,
     onAction: ((TextFieldValue) -> TextFieldValue) -> Unit,
 ) {
     Surface(tonalElevation = 3.dp, shadowElevation = 2.dp) {
@@ -556,6 +597,9 @@ private fun FormatToolbar(
             }
             IconButton(onClick = { onAction { MarkdownEditing.wrap(it, "[", "]()", "链接文字") } }) {
                 Icon(imageVector = Icons.Filled.Link, contentDescription = "链接")
+            }
+            IconButton(onClick = onPickImage) {
+                Icon(imageVector = Icons.Outlined.Image, contentDescription = "插入图片")
             }
             Text(
                 text = "$words 字",
