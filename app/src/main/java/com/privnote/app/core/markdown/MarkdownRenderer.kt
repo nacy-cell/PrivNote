@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,11 +38,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,6 +111,8 @@ private data class MarkdownPalette(
     val codeString: Color,
     val codeComment: Color,
     val codeNumber: Color,
+    val highlightBackground: Color,
+    val highlightText: Color,
     val link: Color,
     val quoteBar: Color,
     val muted: Color,
@@ -120,6 +127,7 @@ private class RenderContext(
     val imageResolver: ((String) -> File?)?,
     val onToggleTask: ((Int) -> Unit)?,
     val onOpenLink: ((String) -> Unit)?,
+    val highlightTerms: List<String>,
 )
 
 @Composable
@@ -129,6 +137,8 @@ fun MarkdownView(
     imageResolver: ((String) -> File?)? = null,
     onToggleTask: ((Int) -> Unit)? = null,
     onOpenLink: ((String) -> Unit)? = null,
+    focusLine: Int = -1,
+    highlightTerms: List<String> = emptyList(),
 ) {
     val document = remember(markdown) { MarkdownParser.parse(markdown) }
     val colors = MaterialTheme.colorScheme
@@ -139,6 +149,8 @@ fun MarkdownView(
         codeString = colors.tertiary,
         codeComment = colors.onSurfaceVariant.copy(alpha = 0.65f),
         codeNumber = colors.secondary,
+        highlightBackground = colors.tertiaryContainer,
+        highlightText = colors.onTertiaryContainer,
         link = colors.primary,
         quoteBar = colors.primary.copy(alpha = 0.6f),
         muted = colors.onSurfaceVariant,
@@ -147,10 +159,34 @@ fun MarkdownView(
         onSurface = colors.onSurface,
         primary = colors.primary,
     )
-    val context = RenderContext(palette, imageResolver, onToggleTask, onOpenLink)
+    val context = RenderContext(palette, imageResolver, onToggleTask, onOpenLink, highlightTerms)
+    val blocks = remember(document) { document.children() }
+    val focusBlockIndex = remember(blocks, focusLine) {
+        if (focusLine < 0) {
+            -1
+        } else {
+            blocks.indexOfLast { node ->
+                val start = node.sourceSpans.firstOrNull()?.lineIndex ?: -1
+                start in 0..focusLine
+            }
+        }
+    }
     Column(modifier = modifier) {
-        for (node in document.children()) {
-            BlockView(node, context)
+        blocks.forEachIndexed { index, node ->
+            key(index) {
+                if (index == focusBlockIndex) {
+                    val requester = remember { BringIntoViewRequester() }
+                    LaunchedEffect(focusBlockIndex) {
+                        withFrameNanos { }
+                        requester.bringIntoView()
+                    }
+                    Box(modifier = Modifier.bringIntoViewRequester(requester)) {
+                        BlockView(node, context)
+                    }
+                } else {
+                    BlockView(node, context)
+                }
+            }
         }
     }
 }
@@ -525,7 +561,7 @@ private fun AnnotatedString.Builder.appendInline(
     val palette = ctx.palette
     for (node in nodes) {
         when (node) {
-            is Text -> withStyle(style) { append(node.literal.orEmpty()) }
+            is Text -> appendHighlighted(node.literal.orEmpty(), style, ctx)
             is Emphasis -> appendInline(
                 node.children(),
                 style.merge(SpanStyle(fontStyle = FontStyle.Italic)),
@@ -586,4 +622,48 @@ private fun plainText(nodes: List<Node>): String = buildString {
             else -> append(plainText(node.children()))
         }
     }
+}
+
+private fun AnnotatedString.Builder.appendHighlighted(text: String, style: SpanStyle, ctx: RenderContext) {
+    val terms = ctx.highlightTerms.filter { it.isNotEmpty() }
+    if (text.isEmpty() || terms.isEmpty()) {
+        withStyle(style) { append(text) }
+        return
+    }
+    val ranges = highlightRanges(text.lowercase(), terms.map { it.lowercase() })
+    if (ranges.isEmpty()) {
+        withStyle(style) { append(text) }
+        return
+    }
+    val highlightStyle = style.merge(
+        SpanStyle(
+            background = ctx.palette.highlightBackground,
+            color = ctx.palette.highlightText,
+        ),
+    )
+    var cursor = 0
+    for (range in ranges) {
+        if (range.first < cursor) continue
+        if (range.first > cursor) {
+            withStyle(style) { append(text.substring(cursor, range.first)) }
+        }
+        withStyle(highlightStyle) { append(text.substring(range.first, range.last + 1)) }
+        cursor = range.last + 1
+    }
+    if (cursor < text.length) {
+        withStyle(style) { append(text.substring(cursor)) }
+    }
+}
+
+private fun highlightRanges(lower: String, terms: List<String>): List<IntRange> {
+    val ranges = mutableListOf<IntRange>()
+    for (term in terms) {
+        if (term.isEmpty()) continue
+        var index = lower.indexOf(term)
+        while (index >= 0) {
+            ranges.add(index until index + term.length)
+            index = lower.indexOf(term, index + term.length)
+        }
+    }
+    return ranges.sortedWith(compareBy<IntRange> { it.first }.thenByDescending { it.last })
 }

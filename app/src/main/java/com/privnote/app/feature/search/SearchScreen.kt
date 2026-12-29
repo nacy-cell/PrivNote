@@ -50,7 +50,7 @@ import com.privnote.app.ui.util.formatTimestamp
 @Composable
 fun SearchRoute(
     onBack: () -> Unit,
-    onOpenNote: (String) -> Unit,
+    onOpenNote: (SearchResult) -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
@@ -71,7 +71,7 @@ fun SearchScreen(
     state: SearchUiState,
     onQueryChange: (String) -> Unit,
     onBack: () -> Unit,
-    onOpenNote: (String) -> Unit,
+    onOpenNote: (SearchResult) -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -189,7 +189,7 @@ fun SearchScreen(
                             SectionHeader(title = "搜索结果（${state.results.size}）")
                         }
                         items(state.results, key = { it.id }) { result ->
-                            SearchResultCard(result = result, onClick = { onOpenNote(result.id) })
+                            SearchResultCard(result = result, onClick = { onOpenNote(result) })
                         }
                         if (!state.semanticAvailable) {
                             item(key = "semantic-unavailable") {

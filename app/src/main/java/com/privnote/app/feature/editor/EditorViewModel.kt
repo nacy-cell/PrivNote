@@ -59,6 +59,8 @@ data class EditorUiState(
     val canRedo: Boolean = false,
     val pendingImage: String? = null,
     val linkAction: LinkAction? = null,
+    val focusLine: Int = -1,
+    val highlightTerms: List<String> = emptyList(),
     val draftRecovered: Boolean = false,
     val message: String? = null,
 )
@@ -73,6 +75,10 @@ class EditorViewModel @Inject constructor(
 ) : ViewModel() {
     private val noteId: String = checkNotNull(savedStateHandle["noteId"])
     private val startEdit: Boolean = savedStateHandle["edit"] ?: false
+    private val startLine: Int = savedStateHandle["line"] ?: -1
+    private val startHighlight: List<String> = (savedStateHandle.get<String>("highlight") ?: "")
+        .split('\u001F')
+        .filter { it.isNotBlank() }
     private val _state = MutableStateFlow(EditorUiState())
     val state: StateFlow<EditorUiState> = _state.asStateFlow()
     private val saveMutex = Mutex()
@@ -110,6 +116,8 @@ class EditorViewModel @Inject constructor(
                     folder = loaded.note.meta.folder,
                     pinned = loaded.note.meta.pinned,
                     mode = if (startEdit) EditorMode.Edit else EditorMode.Preview,
+                    focusLine = startLine,
+                    highlightTerms = startHighlight,
                     words = NoteText.wordCount(loaded.note.content),
                     saved = !loaded.draftRecovered,
                     draftRecovered = loaded.draftRecovered,

@@ -501,6 +501,8 @@ fun EditorScreen(
                         imageResolver = imageResolver,
                         onToggleTask = onToggleTask,
                         onOpenLink = onLinkClick,
+                        focusLine = state.focusLine,
+                        highlightTerms = state.highlightTerms,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -510,6 +512,8 @@ fun EditorScreen(
                     imageResolver = imageResolver,
                     onToggleTask = onToggleTask,
                     onOpenLink = onLinkClick,
+                    focusLine = state.focusLine,
+                    highlightTerms = state.highlightTerms,
                 )
             }
         }
@@ -779,6 +783,8 @@ private fun PreviewPane(
     imageResolver: ((String) -> File?)?,
     onToggleTask: ((Int) -> Unit)?,
     onOpenLink: ((String) -> Unit)? = null,
+    focusLine: Int = -1,
+    highlightTerms: List<String> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -809,6 +815,8 @@ private fun PreviewPane(
                 imageResolver = imageResolver,
                 onToggleTask = onToggleTask,
                 onOpenLink = onOpenLink,
+                focusLine = focusLine,
+                highlightTerms = highlightTerms,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 8.dp),

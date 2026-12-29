@@ -1,5 +1,6 @@
 package com.privnote.app.ui.navigation
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -12,12 +13,21 @@ import com.privnote.app.feature.search.SearchRoute
 import com.privnote.app.feature.trash.TrashRoute
 
 object Routes {
+    const val HIGHLIGHT_SEPARATOR = "\u001F"
     const val NOTES = "notes"
     const val SEARCH = "search"
     const val TRASH = "trash"
-    const val EDITOR = "editor/{noteId}?edit={edit}"
+    const val EDITOR = "editor/{noteId}?edit={edit}&line={line}&highlight={highlight}"
 
-    fun editor(noteId: String, startEdit: Boolean = false): String = "editor/$noteId?edit=$startEdit"
+    fun editor(
+        noteId: String,
+        startEdit: Boolean = false,
+        line: Int = -1,
+        highlight: String = "",
+    ): String {
+        val base = "editor/$noteId?edit=$startEdit&line=$line"
+        return if (highlight.isEmpty()) base else "$base&highlight=${Uri.encode(highlight)}"
+    }
 }
 
 @Composable
@@ -35,7 +45,16 @@ fun PrivNoteNavHost() {
         composable(Routes.SEARCH) {
             SearchRoute(
                 onBack = { navController.popBackStack() },
-                onOpenNote = { noteId -> navController.navigate(Routes.editor(noteId)) },
+                onOpenNote = { result ->
+                    val highlight = result.highlightTerms.joinToString(Routes.HIGHLIGHT_SEPARATOR)
+                    navController.navigate(
+                        Routes.editor(
+                            noteId = result.id,
+                            line = result.matchedLine,
+                            highlight = highlight,
+                        ),
+                    )
+                },
             )
         }
         composable(
@@ -45,6 +64,14 @@ fun PrivNoteNavHost() {
                 navArgument("edit") {
                     type = NavType.BoolType
                     defaultValue = false
+                },
+                navArgument("line") {
+                    type = NavType.IntType
+                    defaultValue = -1
+                },
+                navArgument("highlight") {
+                    type = NavType.StringType
+                    defaultValue = ""
                 },
             ),
         ) {
