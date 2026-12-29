@@ -577,7 +577,8 @@ private fun AnnotatedString.Builder.appendInline(
                 style.merge(SpanStyle(textDecoration = TextDecoration.LineThrough)),
                 ctx,
             )
-            is Code -> withStyle(
+            is Code -> appendHighlighted(
+                node.literal.orEmpty(),
                 style.merge(
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
@@ -585,7 +586,8 @@ private fun AnnotatedString.Builder.appendInline(
                         fontSize = 14.sp,
                     ),
                 ),
-            ) { append(node.literal.orEmpty()) }
+                ctx,
+            )
             is Link -> {
                 val destination = node.destination.orEmpty()
                 val linkStyle = style.merge(SpanStyle(color = palette.link, textDecoration = TextDecoration.Underline))
