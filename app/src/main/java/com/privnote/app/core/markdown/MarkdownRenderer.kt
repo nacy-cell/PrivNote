@@ -128,6 +128,7 @@ private class RenderContext(
     val onToggleTask: ((Int) -> Unit)?,
     val onOpenLink: ((String) -> Unit)?,
     val highlightTerms: List<String>,
+    val lineOffset: Int,
 )
 
 @Composable
@@ -139,6 +140,7 @@ fun MarkdownView(
     onOpenLink: ((String) -> Unit)? = null,
     focusLine: Int = -1,
     highlightTerms: List<String> = emptyList(),
+    lineOffset: Int = 0,
 ) {
     val document = remember(markdown) { MarkdownParser.parse(markdown) }
     val colors = MaterialTheme.colorScheme
@@ -159,7 +161,7 @@ fun MarkdownView(
         onSurface = colors.onSurface,
         primary = colors.primary,
     )
-    val context = RenderContext(palette, imageResolver, onToggleTask, onOpenLink, highlightTerms)
+    val context = RenderContext(palette, imageResolver, onToggleTask, onOpenLink, highlightTerms, lineOffset)
     val blocks = remember(document) { document.children() }
     val focusBlockIndex = remember(blocks, focusLine) {
         if (focusLine < 0) {
@@ -270,6 +272,7 @@ private fun ListItemView(item: ListItem, marker: String, ctx: RenderContext) {
         val lineIndex = item.sourceSpans.firstOrNull()?.lineIndex ?: -1
         val toggle = ctx.onToggleTask
         val clickable = toggle != null && lineIndex >= 0
+        val targetLine = if (lineIndex >= 0) lineIndex + ctx.lineOffset else -1
         Row(
             modifier = Modifier.padding(vertical = 2.dp),
             verticalAlignment = Alignment.Top,
@@ -281,7 +284,7 @@ private fun ListItemView(item: ListItem, marker: String, ctx: RenderContext) {
                         if (clickable) {
                             Modifier
                                 .clip(CircleShape)
-                                .clickable { toggle?.invoke(lineIndex) }
+                                .clickable { toggle?.invoke(targetLine) }
                         } else {
                             Modifier
                         },
