@@ -98,6 +98,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privnote.app.core.markdown.MarkdownView
 import com.privnote.app.core.data.FileNames
@@ -118,6 +121,17 @@ fun EditorRoute(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var externalLink by remember { mutableStateOf<String?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) viewModel.flush()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.flush()
+        }
+    }
     val markdownExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(NoteExportFormat.Markdown.mimeType),
     ) { uri ->
@@ -132,9 +146,6 @@ fun EditorRoute(
         ActivityResultContracts.CreateDocument(NoteExportFormat.Html.mimeType),
     ) { uri ->
         if (uri != null) viewModel.exportNote(uri, NoteExportFormat.Html)
-    }
-    DisposableEffect(Unit) {
-        onDispose { viewModel.flush() }
     }
     LaunchedEffect(state.deleted) {
         if (state.deleted) onBack()
