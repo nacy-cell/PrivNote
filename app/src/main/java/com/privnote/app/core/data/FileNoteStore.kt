@@ -229,6 +229,20 @@ class FileNoteStore(root: File) {
         trashDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
+    fun purgeExpiredTrash(retentionDays: Int = TRASH_RETENTION_DAYS, now: Long = System.currentTimeMillis()): Int {
+        if (!trashDir.isDirectory) return 0
+        val cutoff = now - retentionDays * DAY_MILLIS
+        val expired = trashDir.walkTopDown()
+            .filter { it.isFile && it.isNoteFile() && it.lastModified() < cutoff }
+            .toList()
+        var removed = 0
+        for (file in expired) {
+            if (file.delete()) removed++
+            pruneEmptyDirs(file.parentFile, trashDir)
+        }
+        return removed
+    }
+
     fun saveDraft(noteId: String, body: String) {
         writeAtomically(File(draftsDir, "$noteId.md"), body)
     }
@@ -415,5 +429,7 @@ class FileNoteStore(root: File) {
 
     companion object {
         const val DEFAULT_TITLE = "未命名笔记"
+        const val TRASH_RETENTION_DAYS = 30
+        private const val DAY_MILLIS = 24L * 60 * 60 * 1000
     }
 }

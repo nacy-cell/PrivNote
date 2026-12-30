@@ -99,7 +99,7 @@ fun TrashScreen(
                     Text(text = "回收站是空的", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "删除的笔记会暂存在这里",
+                        text = "删除的笔记会暂存在这里，超过 30 天后自动清理",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

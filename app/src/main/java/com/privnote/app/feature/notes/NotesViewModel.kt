@@ -84,6 +84,7 @@ class NotesViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
+            runCatching { repository.purgeExpiredTrash() }
             runCatching { repository.syncFromDisk() }
             runCatching { semanticIndex.syncAll() }
         }

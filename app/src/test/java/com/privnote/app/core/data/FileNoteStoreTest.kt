@@ -284,4 +284,20 @@ class FileNoteStoreTest {
         val noExt = store.saveAttachment("note-1", "noext", byteArrayOf(1))
         assertEquals("attachments/note-1/noext.png", noExt)
     }
+
+    @Test
+    fun purgeExpiredTrashKeepsRecentNotes() {
+        val store = store()
+        val now = 1_800_000_000_000L
+        val old = store.create(title = "旧笔记", body = "old", folder = "资料")
+        val oldTrashed = store.trash(old, now = now - 40L * 24 * 60 * 60 * 1000)
+        val recent = store.create(title = "新笔记", body = "new", folder = "资料")
+        store.trash(recent, now = now - 5L * 24 * 60 * 60 * 1000)
+        assertEquals(2, store.listTrash().size)
+        val removed = store.purgeExpiredTrash(retentionDays = 30, now = now)
+        assertEquals(1, removed)
+        val remaining = store.listTrash().single()
+        assertEquals("新笔记", remaining.title)
+        assertFalse(File(store.trashDir, oldTrashed.trashPath).exists())
+    }
 }

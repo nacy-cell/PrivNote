@@ -212,6 +212,10 @@ class NoteRepository @Inject constructor(
         store.emptyTrash()
     }
 
+    suspend fun purgeExpiredTrash(): Int = withContext(Dispatchers.IO) {
+        store.purgeExpiredTrash()
+    }
+
     suspend fun exportAllZip(): ByteArray = withContext(Dispatchers.IO) {
         archive.exportZip(store.scan())
     }
