@@ -60,6 +60,12 @@ class SemanticIndexManager @Inject constructor(
         }
     }
 
+    suspend fun rebuildAll() = withContext(Dispatchers.IO) {
+        if (!embeddingService.isSupported) return@withContext
+        chunkDao.clear()
+        syncAll()
+    }
+
     suspend fun syncAll() = withContext(Dispatchers.IO) {
         if (!embeddingService.isSupported) return@withContext
         val notes = store.scan()

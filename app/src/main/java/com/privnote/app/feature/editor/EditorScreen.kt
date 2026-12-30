@@ -863,7 +863,6 @@ private fun EditPane(
                 visualTransformation = visualTransformation,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
-                    lineHeight = 26.sp,
                 ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 modifier = Modifier
@@ -874,7 +873,7 @@ private fun EditPane(
                         if (contentField.text.isEmpty()) {
                             Text(
                                 text = "开始记录…（支持 Markdown）",
-                                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                             )
                         }

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -91,6 +92,7 @@ fun NotesRoute(
     onCreateNote: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenSettings: () -> Unit,
     viewModel: NotesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -124,6 +126,7 @@ fun NotesRoute(
         onDeleteFolder = viewModel::deleteFolder,
         onOpenSearch = onOpenSearch,
         onOpenTrash = onOpenTrash,
+        onOpenSettings = onOpenSettings,
         onImport = { strategy ->
             pendingImportStrategy = strategy
             importLauncher.launch(arrayOf("text/*", "application/zip", "application/octet-stream"))
@@ -151,6 +154,7 @@ fun NotesScreen(
     onDeleteFolder: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenSettings: () -> Unit,
     onImport: (ImportConflictStrategy) -> Unit,
     onExport: () -> Unit,
 ) {
@@ -180,6 +184,10 @@ fun NotesScreen(
                     onOpenTrash = {
                         closeDrawer()
                         onOpenTrash()
+                    },
+                    onOpenSettings = {
+                        closeDrawer()
+                        onOpenSettings()
                     },
                     onCreateRootFolder = {
                         createFolderParent = ""
@@ -467,6 +475,7 @@ private fun DrawerContent(
     state: NotesUiState,
     onSelectFilter: (NoteFilter) -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenSettings: () -> Unit,
     onCreateRootFolder: () -> Unit,
     onCreateChildFolder: (String) -> Unit,
     onRenameFolder: (String) -> Unit,
@@ -503,6 +512,13 @@ private fun DrawerContent(
             icon = { Icon(imageVector = Icons.Outlined.Delete, contentDescription = null) },
             selected = false,
             onClick = onOpenTrash,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        NavigationDrawerItem(
+            label = { Text("设置") },
+            icon = { Icon(imageVector = Icons.Outlined.Settings, contentDescription = null) },
+            selected = false,
+            onClick = onOpenSettings,
             modifier = Modifier.padding(horizontal = 12.dp),
         )
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))

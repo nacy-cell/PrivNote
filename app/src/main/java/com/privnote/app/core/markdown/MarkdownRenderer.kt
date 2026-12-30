@@ -243,7 +243,7 @@ private fun HeadingView(node: Heading, ctx: RenderContext) {
 private fun ParagraphView(node: Paragraph, ctx: RenderContext) {
     Text(
         text = buildInline(node.children(), SpanStyle(color = ctx.palette.onSurface), ctx),
-        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+        style = MaterialTheme.typography.bodyLarge,
         modifier = Modifier.padding(vertical = 4.dp),
     )
 }

@@ -10,6 +10,7 @@ import androidx.navigation.navArgument
 import com.privnote.app.feature.editor.EditorRoute
 import com.privnote.app.feature.notes.NotesRoute
 import com.privnote.app.feature.search.SearchRoute
+import com.privnote.app.feature.settings.SettingsRoute
 import com.privnote.app.feature.trash.TrashRoute
 
 object Routes {
@@ -17,6 +18,7 @@ object Routes {
     const val NOTES = "notes"
     const val SEARCH = "search"
     const val TRASH = "trash"
+    const val SETTINGS = "settings"
     const val EDITOR = "editor/{noteId}?edit={edit}&line={line}&highlight={highlight}"
 
     fun editor(
@@ -40,6 +42,7 @@ fun PrivNoteNavHost() {
                 onCreateNote = { noteId -> navController.navigate(Routes.editor(noteId, startEdit = true)) },
                 onOpenSearch = { navController.navigate(Routes.SEARCH) },
                 onOpenTrash = { navController.navigate(Routes.TRASH) },
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
             )
         }
         composable(Routes.SEARCH) {
@@ -82,6 +85,9 @@ fun PrivNoteNavHost() {
         }
         composable(Routes.TRASH) {
             TrashRoute(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.SETTINGS) {
+            SettingsRoute(onBack = { navController.popBackStack() })
         }
     }
 }
