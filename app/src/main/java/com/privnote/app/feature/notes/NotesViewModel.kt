@@ -9,6 +9,7 @@ import com.privnote.app.core.data.ArchiveImportResult
 import com.privnote.app.core.data.ImportConflictStrategy
 import com.privnote.app.core.data.NoteEntity
 import com.privnote.app.core.data.NoteRepository
+import com.privnote.app.core.data.NoteTemplate
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -179,6 +180,23 @@ class NotesViewModel @Inject constructor(
             runCatching { repository.create(folder = folder) }
                 .onSuccess { onCreated(it.meta.id) }
                 .onFailure { _message.value = it.message ?: "无法创建笔记" }
+        }
+    }
+
+    fun createFromTemplate(template: NoteTemplate, onCreated: (String) -> Unit) {
+        val folder = (uiState.value.filter as? NoteFilter.Folder)?.path.orEmpty()
+        viewModelScope.launch {
+            runCatching { repository.create(title = template.title, body = template.body, folder = folder) }
+                .onSuccess { onCreated(it.meta.id) }
+                .onFailure { _message.value = it.message ?: "无法从模板创建笔记" }
+        }
+    }
+
+    fun openDailyNote(onOpened: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { repository.openOrCreateDailyNote(java.time.LocalDate.now()) }
+                .onSuccess { onOpened(it.note.meta.id) }
+                .onFailure { _message.value = it.message ?: "无法打开今日笔记" }
         }
     }
 

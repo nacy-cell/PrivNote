@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Menu
@@ -78,6 +79,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privnote.app.core.data.ImportConflictStrategy
 import com.privnote.app.core.data.NoteEntity
+import com.privnote.app.core.data.NoteTemplate
+import com.privnote.app.core.data.NoteTemplates
 import com.privnote.app.ui.components.CreateFolderDialog
 import com.privnote.app.ui.components.FolderPickerDialog
 import com.privnote.app.ui.components.RenameFolderDialog
@@ -117,6 +120,8 @@ fun NotesRoute(
         snackbarHostState = snackbarHostState,
         onFilterChange = viewModel::setFilter,
         onCreateNote = { viewModel.createNote(onCreateNote) },
+        onCreateFromTemplate = { template -> viewModel.createFromTemplate(template, onCreateNote) },
+        onOpenDailyNote = { viewModel.openDailyNote(onCreateNote) },
         onOpenNote = onOpenNote,
         onTogglePinned = { note -> viewModel.togglePinned(note.id, note.pinned) },
         onMoveNote = viewModel::moveNote,
@@ -145,6 +150,8 @@ fun NotesScreen(
     snackbarHostState: SnackbarHostState,
     onFilterChange: (NoteFilter) -> Unit,
     onCreateNote: () -> Unit,
+    onCreateFromTemplate: (NoteTemplate) -> Unit,
+    onOpenDailyNote: () -> Unit,
     onOpenNote: (String) -> Unit,
     onTogglePinned: (NoteEntity) -> Unit,
     onMoveNote: (String, String) -> Unit,
@@ -159,6 +166,7 @@ fun NotesScreen(
     onExport: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var showTemplateDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importStrategy by remember { mutableStateOf(ImportConflictStrategy.KeepBoth) }
     var showCreateFolder by remember { mutableStateOf(false) }
@@ -251,6 +259,22 @@ fun NotesScreen(
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(
+                                    text = { Text("从模板新建") },
+                                    leadingIcon = { Icon(imageVector = Icons.Outlined.Description, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        showTemplateDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("打开今日笔记") },
+                                    leadingIcon = { Icon(imageVector = Icons.Filled.DateRange, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenDailyNote()
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = { Text("导入笔记（.md / .zip）") },
                                     leadingIcon = { Icon(imageVector = Icons.Filled.FileDownload, contentDescription = null) },
                                     onClick = {
@@ -324,6 +348,45 @@ fun NotesScreen(
                 }
             }
         }
+    }
+
+    if (showTemplateDialog) {
+        AlertDialog(
+            onDismissRequest = { showTemplateDialog = false },
+            title = { Text("从模板新建") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 400.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    NoteTemplates.builtIn.forEach { template ->
+                        TextButton(
+                            onClick = {
+                                showTemplateDialog = false
+                                onCreateFromTemplate(template)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.Start,
+                            ) {
+                                Text(text = template.name, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    text = template.description,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTemplateDialog = false }) { Text("取消") }
+            },
+        )
     }
 
     if (showImportDialog) {

@@ -18,12 +18,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
 
 data class LoadedNote(
     val note: Note,
     val draftRecovered: Boolean,
+)
+
+data class DailyNoteResult(
+    val note: Note,
+    val created: Boolean,
 )
 
 data class SearchOutcome(
@@ -221,6 +228,23 @@ class NoteRepository @Inject constructor(
     suspend fun purgeExpiredTrash(): Int = withContext(Dispatchers.IO) {
         store.purgeExpiredTrash()
     }
+
+    suspend fun openOrCreateDailyNote(date: LocalDate, folder: String = "日记"): DailyNoteResult =
+        withContext(Dispatchers.IO) {
+            val title = date.format(DateTimeFormatter.ISO_LOCAL_DATE)
+            val cleanFolder = FileNames.sanitizeFolder(folder)
+            val existing = dao.getByPath(cleanFolder, FileNames.fileNameFor(title))
+            if (existing != null) {
+                val note = store.read(existing.relPath)
+                if (note != null) return@withContext DailyNoteResult(note, created = false)
+            }
+            val created = create(
+                title = title,
+                body = "# $title\n\n",
+                folder = cleanFolder,
+            )
+            DailyNoteResult(created, created = true)
+        }
 
     suspend fun listHistory(noteId: String): List<NoteHistoryEntry> = withContext(Dispatchers.IO) {
         store.listHistoryEntries(noteId)
