@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,6 +77,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -104,6 +106,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.privnote.app.core.markdown.MarkdownBlock
+import com.privnote.app.core.markdown.MarkdownBlocks
 import com.privnote.app.core.markdown.MarkdownView
 import com.privnote.app.core.data.FileNames
 import com.privnote.app.core.data.NoteExportFormat
@@ -300,6 +304,10 @@ fun EditorScreen(
     var showExportDialog by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var imageSelection by remember { mutableStateOf<TextRange?>(null) }
+    var liveBlocks by remember { mutableStateOf<List<MarkdownBlock>>(emptyList()) }
+    var liveBase by remember { mutableStateOf("") }
+    var activeBlock by remember { mutableStateOf<MarkdownBlock?>(null) }
+    var activeField by remember { mutableStateOf(TextFieldValue("")) }
     var findVisible by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var findIndex by remember { mutableStateOf(0) }
@@ -327,10 +335,64 @@ fun EditorScreen(
     }
 
     LaunchedEffect(findVisible, findQuery, safeFindIndex, state.mode) {
-        if (!findVisible || state.mode == EditorMode.Preview) return@LaunchedEffect
+        if (!findVisible || (state.mode != EditorMode.Edit && state.mode != EditorMode.Split)) {
+            return@LaunchedEffect
+        }
         val match = findMatches.getOrNull(safeFindIndex) ?: return@LaunchedEffect
         if (match.end <= contentField.text.length) {
             contentField = contentField.copy(selection = TextRange(match.start, match.end))
+        }
+    }
+
+    fun commitLive() {
+        val current = activeBlock ?: return
+        val full = MarkdownBlocks.replaceBlock(liveBase, current, activeField.text)
+        liveBase = full
+        liveBlocks = MarkdownBlocks.split(full)
+        activeBlock = null
+        activeField = TextFieldValue("")
+    }
+
+    fun activateBlock(target: MarkdownBlock) {
+        val old = activeBlock
+        val full = if (old != null) MarkdownBlocks.replaceBlock(liveBase, old, activeField.text) else state.content
+        val delta = if (old != null) full.length - liveBase.length else 0
+        val adjustedStart = if (old != null && target.start >= old.end) target.start + delta else target.start
+        val blocks = MarkdownBlocks.split(full)
+        val found = blocks.firstOrNull { it.start == adjustedStart }
+            ?: blocks.firstOrNull { it.start <= adjustedStart && adjustedStart <= it.end }
+        liveBase = full
+        liveBlocks = blocks
+        activeBlock = found
+        activeField = found?.let { TextFieldValue(it.raw, TextRange(it.raw.length)) } ?: TextFieldValue("")
+    }
+
+    val changeMode: (EditorMode) -> Unit = { newMode ->
+        if (newMode != state.mode) {
+            if (state.mode == EditorMode.Live) commitLive()
+            if (newMode == EditorMode.Live) {
+                activeBlock = null
+                activeField = TextFieldValue("")
+                liveBase = state.content
+                liveBlocks = MarkdownBlocks.split(state.content)
+            }
+            onSetMode(newMode)
+        }
+    }
+
+    LaunchedEffect(state.mode) {
+        if (state.mode == EditorMode.Live) {
+            activeBlock = null
+            activeField = TextFieldValue("")
+            liveBase = state.content
+            liveBlocks = MarkdownBlocks.split(state.content)
+        }
+    }
+
+    LaunchedEffect(state.content, state.mode, activeBlock) {
+        if (state.mode == EditorMode.Live && activeBlock == null) {
+            liveBase = state.content
+            liveBlocks = MarkdownBlocks.split(state.content)
         }
     }
 
@@ -350,6 +412,22 @@ fun EditorScreen(
         val path = state.pendingImage ?: return@LaunchedEffect
         val alt = path.substringAfterLast('/').substringBeforeLast('.')
         val snippet = "![$alt]($path)"
+        val liveTarget = if (state.mode == EditorMode.Live) activeBlock else null
+        if (liveTarget != null) {
+            var liveField = activeField
+            imageSelection?.let { range ->
+                val start = range.min.coerceIn(0, liveField.text.length)
+                val end = range.max.coerceIn(0, liveField.text.length)
+                liveField = liveField.copy(selection = TextRange(start, end))
+            }
+            liveField = MarkdownEditing.insertBlock(liveField, snippet)
+            activeField = liveField
+            val full = MarkdownBlocks.replaceBlock(liveBase, liveTarget, liveField.text)
+            onContentChange(full, false)
+            imageSelection = null
+            onConsumePendingImage()
+            return@LaunchedEffect
+        }
         var field = contentField
         imageSelection?.let { range ->
             val start = range.min.coerceIn(0, field.text.length)
@@ -471,7 +549,7 @@ fun EditorScreen(
                                     },
                                     onClick = {
                                         modeMenuOpen = false
-                                        onSetMode(mode)
+                                        changeMode(mode)
                                     },
                                 )
                             }
@@ -578,6 +656,90 @@ fun EditorScreen(
             }
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 when (state.mode) {
+                    EditorMode.Live -> Column(modifier = Modifier.fillMaxSize()) {
+                        val block = activeBlock
+                        if (liveBlocks.isEmpty() && block == null) {
+                            LiveEmptyPane(
+                                title = state.title,
+                                content = state.content,
+                                onContentChange = { value ->
+                                    onContentChange(value, false)
+                                    val blocks = MarkdownBlocks.split(value)
+                                    if (blocks.isNotEmpty()) {
+                                        val first = blocks.first()
+                                        liveBase = value
+                                        liveBlocks = blocks
+                                        activeBlock = first
+                                        activeField = TextFieldValue(
+                                            first.raw,
+                                            TextRange(first.raw.length),
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            LivePane(
+                                title = state.title.ifBlank { "未命名笔记" },
+                                blocks = liveBlocks,
+                                activeBlock = block,
+                                activeField = activeField,
+                                onActiveFieldChange = { updated ->
+                                    activeField = updated
+                                    val currentBlock = activeBlock
+                                    if (currentBlock != null) {
+                                        val full = MarkdownBlocks.replaceBlock(
+                                            liveBase,
+                                            currentBlock,
+                                            updated.text,
+                                        )
+                                        onContentChange(full, updated.composition != null)
+                                    }
+                                },
+                                onActivate = { target -> activateBlock(target) },
+                                imageResolver = imageResolver,
+                                onOpenLink = onLinkClick,
+                                onToggleTask = onToggleTask,
+                                focusLine = previewFocusLine,
+                                highlightTerms = previewHighlightTerms,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (block != null) {
+                                FormatToolbar(
+                                    words = state.words,
+                                    canUndo = state.canUndo,
+                                    canRedo = state.canRedo,
+                                    onUndo = {
+                                        commitLive()
+                                        onUndo()
+                                    },
+                                    onRedo = {
+                                        commitLive()
+                                        onRedo()
+                                    },
+                                    onPickImage = {
+                                        imageSelection = activeField.selection
+                                        imagePicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        )
+                                    },
+                                    onAction = { transform ->
+                                        val updated = transform(activeField)
+                                        activeField = updated
+                                        val currentBlock = activeBlock
+                                        if (currentBlock != null) {
+                                            val full = MarkdownBlocks.replaceBlock(
+                                                liveBase,
+                                                currentBlock,
+                                                updated.text,
+                                            )
+                                            onContentChange(full, updated.composition != null)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
                     EditorMode.Edit -> EditPane(
                         title = state.title,
                         onTitleChange = onTitleChange,
@@ -1088,9 +1250,155 @@ private fun FormatToolbar(
 }
 
 private fun modeLabel(mode: EditorMode): String = when (mode) {
+    EditorMode.Live -> "实时"
     EditorMode.Preview -> "预览"
     EditorMode.Edit -> "编辑"
     EditorMode.Split -> "分栏"
+}
+
+@Composable
+private fun LiveEmptyPane(
+    title: String,
+    content: String,
+    onContentChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+    ) {
+        if (title.isNotBlank()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+            )
+        }
+        BasicTextField(
+            value = content,
+            onValueChange = onContentChange,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 120.dp),
+            decorationBox = { inner ->
+                Box {
+                    if (content.isEmpty()) {
+                        Text(
+                            text = "开始记录…（支持 Markdown）",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        )
+                    }
+                    inner()
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LivePane(
+    title: String,
+    blocks: List<MarkdownBlock>,
+    activeBlock: MarkdownBlock?,
+    activeField: TextFieldValue,
+    onActiveFieldChange: (TextFieldValue) -> Unit,
+    onActivate: (MarkdownBlock) -> Unit,
+    imageResolver: ((String) -> File?)?,
+    onOpenLink: ((String) -> Unit)?,
+    onToggleTask: ((Int) -> Unit)?,
+    focusLine: Int,
+    highlightTerms: List<String>,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+    ) {
+        if (title.isNotBlank()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+            )
+        }
+        blocks.forEachIndexed { index, block ->
+            key(index) {
+                if (activeBlock === block) {
+                    ActiveBlockEditor(
+                        block = block,
+                        field = activeField,
+                        onChange = onActiveFieldChange,
+                    )
+                } else {
+                    val nextStart = blocks.getOrNull(index + 1)?.startLine ?: Int.MAX_VALUE
+                    val localFocus = if (focusLine >= block.startLine && focusLine < nextStart) {
+                        focusLine - block.startLine
+                    } else {
+                        -1
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onActivate(block) }
+                            .padding(vertical = 2.dp),
+                    ) {
+                        MarkdownView(
+                            markdown = block.raw,
+                            imageResolver = imageResolver,
+                            onToggleTask = onToggleTask,
+                            onOpenLink = onOpenLink,
+                            focusLine = localFocus,
+                            highlightTerms = highlightTerms,
+                            lineOffset = block.startLine,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.padding(bottom = 96.dp))
+    }
+}
+
+@Composable
+private fun ActiveBlockEditor(
+    block: MarkdownBlock,
+    field: TextFieldValue,
+    onChange: (TextFieldValue) -> Unit,
+) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(block.start) {
+        runCatching { focusRequester.requestFocus() }
+    }
+    Surface(
+        tonalElevation = 1.dp,
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+    ) {
+        BasicTextField(
+            value = field,
+            onValueChange = onChange,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        )
+    }
 }
 
 @Composable

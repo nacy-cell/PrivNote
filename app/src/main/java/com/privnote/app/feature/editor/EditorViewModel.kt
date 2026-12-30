@@ -34,7 +34,7 @@ import java.io.IOException
 import java.io.InputStream
 import javax.inject.Inject
 
-enum class EditorMode { Preview, Edit, Split }
+enum class EditorMode { Live, Preview, Edit, Split }
 
 data class HistoryPreview(val fileName: String, val content: String)
 
@@ -120,7 +120,7 @@ class EditorViewModel @Inject constructor(
                     tags = loaded.note.meta.tags,
                     folder = loaded.note.meta.folder,
                     pinned = loaded.note.meta.pinned,
-                    mode = if (startEdit) EditorMode.Edit else EditorMode.Preview,
+                    mode = if (startEdit) EditorMode.Edit else EditorMode.Live,
                     focusLine = startLine,
                     highlightTerms = startHighlight,
                     words = NoteText.wordCount(loaded.note.content),
