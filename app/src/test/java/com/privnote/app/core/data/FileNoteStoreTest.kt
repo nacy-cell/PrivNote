@@ -300,4 +300,41 @@ class FileNoteStoreTest {
         assertEquals("新笔记", remaining.title)
         assertFalse(File(store.trashDir, oldTrashed.trashPath).exists())
     }
+
+    @Test
+    fun historySnapshotsAreThrottledAndReadable() {
+        val store = store()
+        val t0 = 1_700_000_000_000L
+        val note = store.create(title = "历史", body = "v1", now = t0)
+        assertTrue(store.saveHistorySnapshot(note, now = t0))
+        assertFalse(store.saveHistorySnapshot(note.copy(content = "v2"), now = t0 + 60_000))
+        assertTrue(store.saveHistorySnapshot(note.copy(content = "v2"), now = t0 + 6 * 60_000))
+        val entries = store.listHistoryEntries(note.meta.id)
+        assertEquals(2, entries.size)
+        assertEquals(t0 + 360_000, entries.first().timestamp)
+        assertEquals("v2", store.readHistorySnapshot(note.meta.id, entries.first().fileName))
+        assertEquals("v1", store.readHistorySnapshot(note.meta.id, entries.last().fileName))
+        assertNull(store.readHistorySnapshot(note.meta.id, "../evil.md"))
+        assertTrue(store.saveHistorySnapshot(note.copy(content = "v3"), now = t0 + 361_000, force = true))
+        assertEquals(3, store.listHistoryEntries(note.meta.id).size)
+    }
+
+    @Test
+    fun historyKeepsLatestThirtyAndRecentDaily() {
+        val store = store()
+        val note = store.create(title = "保留", body = "content", now = 1_700_000_000_000L)
+        val day = 24L * 60 * 60 * 1000
+        val base = (1_800_000_000_000L / day) * day + day / 2
+        val yesterday = base - day
+        assertTrue(store.saveHistorySnapshot(note, now = yesterday, minIntervalMs = 0))
+        for (i in 0..30) {
+            assertTrue(store.saveHistorySnapshot(note, now = base + i * 60_000, minIntervalMs = 0))
+        }
+        val entries = store.listHistoryEntries(note.meta.id)
+        assertEquals(31, entries.size)
+        val stamps = entries.map { it.timestamp }.toSet()
+        assertTrue(stamps.contains(yesterday))
+        assertFalse(stamps.contains(base))
+        assertTrue(stamps.contains(base + 30 * 60_000))
+    }
 }

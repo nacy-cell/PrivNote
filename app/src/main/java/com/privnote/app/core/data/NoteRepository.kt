@@ -2,6 +2,7 @@ package com.privnote.app.core.data
 
 import com.privnote.app.core.ai.SemanticIndexManager
 import com.privnote.app.core.model.Note
+import com.privnote.app.core.model.NoteHistoryEntry
 import com.privnote.app.core.model.SearchResult
 import com.privnote.app.core.model.TrashedNote
 import com.privnote.app.core.search.SearchFusion
@@ -94,6 +95,11 @@ class NoteRepository @Inject constructor(
 
     suspend fun save(note: Note): Note = withContext(Dispatchers.IO) {
         val entity = dao.getById(note.meta.id)
+        entity?.let { store.read(it.relPath) }?.let { previous ->
+            if (previous.content != note.content) {
+                runCatching { store.saveHistorySnapshot(previous) }
+            }
+        }
         val storedFolder = entity?.folder ?: note.meta.folder
         val storedFileName = entity?.fileName ?: note.meta.fileName
         val storedRelPath = entity?.relPath ?: note.meta.relPath
@@ -214,6 +220,27 @@ class NoteRepository @Inject constructor(
 
     suspend fun purgeExpiredTrash(): Int = withContext(Dispatchers.IO) {
         store.purgeExpiredTrash()
+    }
+
+    suspend fun listHistory(noteId: String): List<NoteHistoryEntry> = withContext(Dispatchers.IO) {
+        store.listHistoryEntries(noteId)
+    }
+
+    suspend fun readHistory(noteId: String, fileName: String): String? = withContext(Dispatchers.IO) {
+        store.readHistorySnapshot(noteId, fileName)
+    }
+
+    suspend fun restoreHistory(noteId: String, fileName: String): Note? = withContext(Dispatchers.IO) {
+        val entity = dao.getById(noteId) ?: return@withContext null
+        val current = store.read(entity.relPath) ?: return@withContext null
+        val snapshot = store.readHistorySnapshot(noteId, fileName) ?: return@withContext null
+        store.saveHistorySnapshot(current, force = true)
+        val saved = store.save(current.copy(content = snapshot))
+        store.clearDraft(noteId)
+        dao.upsert(saved.meta.toEntity())
+        indexNote(saved)
+        semanticIndex.requestIndex(noteId)
+        saved
     }
 
     suspend fun exportAllZip(): ByteArray = withContext(Dispatchers.IO) {

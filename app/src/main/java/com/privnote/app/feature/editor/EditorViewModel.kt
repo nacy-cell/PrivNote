@@ -12,6 +12,7 @@ import com.privnote.app.core.data.LinkTarget
 import com.privnote.app.core.data.NoteExportFormat
 import com.privnote.app.core.data.NoteRepository
 import com.privnote.app.core.model.Note
+import com.privnote.app.core.model.NoteHistoryEntry
 import com.privnote.app.core.model.NoteText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,6 +35,8 @@ import java.io.InputStream
 import javax.inject.Inject
 
 enum class EditorMode { Preview, Edit, Split }
+
+data class HistoryPreview(val fileName: String, val content: String)
 
 sealed interface LinkAction {
     data class OpenNote(val noteId: String) : LinkAction
@@ -61,6 +64,8 @@ data class EditorUiState(
     val linkAction: LinkAction? = null,
     val focusLine: Int = -1,
     val highlightTerms: List<String> = emptyList(),
+    val historyEntries: List<NoteHistoryEntry> = emptyList(),
+    val historyPreview: HistoryPreview? = null,
     val draftRecovered: Boolean = false,
     val message: String? = null,
 )
@@ -227,6 +232,57 @@ class EditorViewModel @Inject constructor(
 
     fun consumeLinkAction() {
         _state.update { it.copy(linkAction = null) }
+    }
+
+    fun loadHistory() {
+        viewModelScope.launch {
+            val entries = runCatching { repository.listHistory(noteId) }.getOrDefault(emptyList())
+            _state.update { it.copy(historyEntries = entries) }
+        }
+    }
+
+    fun previewHistory(fileName: String) {
+        viewModelScope.launch {
+            val content = runCatching { repository.readHistory(noteId, fileName) }.getOrNull()
+            if (content == null) {
+                _state.update { it.copy(message = "无法读取该历史版本") }
+            } else {
+                _state.update { it.copy(historyPreview = HistoryPreview(fileName, content)) }
+            }
+        }
+    }
+
+    fun dismissHistoryPreview() {
+        _state.update { it.copy(historyPreview = null) }
+    }
+
+    fun restoreHistory(fileName: String) {
+        viewModelScope.launch {
+            val result = runCatching { repository.restoreHistory(noteId, fileName) }
+            val saved = result.getOrNull()
+            if (saved == null) {
+                _state.update {
+                    it.copy(message = "恢复失败：${result.exceptionOrNull()?.message ?: "版本不存在"}")
+                }
+                return@launch
+            }
+            note = saved
+            composing = false
+            history.breakCoalescing()
+            val entries = runCatching { repository.listHistory(noteId) }.getOrDefault(emptyList())
+            _state.update {
+                it.copy(
+                    content = saved.content,
+                    words = NoteText.wordCount(saved.content),
+                    saved = true,
+                    canUndo = history.canUndo,
+                    canRedo = history.canRedo,
+                    historyEntries = entries,
+                    historyPreview = null,
+                    message = "已恢复历史版本",
+                )
+            }
+        }
     }
 
     fun exportNote(uri: Uri, format: NoteExportFormat) {

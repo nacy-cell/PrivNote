@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.FormatBold
@@ -105,8 +107,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privnote.app.core.markdown.MarkdownView
 import com.privnote.app.core.data.FileNames
 import com.privnote.app.core.data.NoteExportFormat
+import com.privnote.app.core.model.NoteHistoryEntry
 import com.privnote.app.core.search.NoteFind
 import com.privnote.app.ui.components.FolderPickerDialog
+import com.privnote.app.ui.util.formatTimestamp
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -206,6 +210,10 @@ fun EditorRoute(
         onCreateFolder = viewModel::createFolder,
         onSetTags = viewModel::setTags,
         onDelete = viewModel::delete,
+        onLoadHistory = viewModel::loadHistory,
+        onPreviewHistory = viewModel::previewHistory,
+        onDismissHistoryPreview = viewModel::dismissHistoryPreview,
+        onRestoreHistory = viewModel::restoreHistory,
         onExport = { format ->
             val name = FileNames.sanitizeSegment(state.title.ifBlank { "未命名笔记" })
             val fileName = "$name.${format.extension}"
@@ -259,6 +267,10 @@ fun EditorScreen(
     onCreateFolder: (String) -> Unit,
     onSetTags: (String) -> Unit,
     onDelete: () -> Unit,
+    onLoadHistory: () -> Unit,
+    onPreviewHistory: (String) -> Unit,
+    onDismissHistoryPreview: () -> Unit,
+    onRestoreHistory: (String) -> Unit,
     onExport: (NoteExportFormat) -> Unit,
 ) {
     if (!state.loaded) {
@@ -286,6 +298,7 @@ fun EditorScreen(
     var showFolderDialog by remember { mutableStateOf(false) }
     var showTagsDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showHistoryDialog by remember { mutableStateOf(false) }
     var imageSelection by remember { mutableStateOf<TextRange?>(null) }
     var findVisible by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
@@ -499,6 +512,15 @@ fun EditorScreen(
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text("版本历史") },
+                                leadingIcon = { Icon(imageVector = Icons.Filled.History, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    showHistoryDialog = true
+                                    onLoadHistory()
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("导出笔记") },
                                 leadingIcon = { Icon(imageVector = Icons.Filled.FileUpload, contentDescription = null) },
                                 onClick = {
@@ -632,6 +654,86 @@ fun EditorScreen(
         )
     }
 
+    if (showHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showHistoryDialog = false
+                onDismissHistoryPreview()
+            },
+            title = { Text("版本历史") },
+            text = {
+                if (state.historyEntries.isEmpty()) {
+                    Text(
+                        text = "还没有历史版本。编辑并保存后会自动保留旧版本快照。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        state.historyEntries.forEach { entry ->
+                            HistoryEntryRow(entry = entry, onClick = { onPreviewHistory(entry.fileName) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showHistoryDialog = false
+                        onDismissHistoryPreview()
+                    },
+                ) { Text("关闭") }
+            },
+        )
+    }
+
+    state.historyPreview?.let { preview ->
+        val timestamp = preview.fileName.removeSuffix(".md").toLongOrNull()
+        AlertDialog(
+            onDismissRequest = onDismissHistoryPreview,
+            title = {
+                Text(
+                    text = if (timestamp != null) "历史版本 · ${formatTimestamp(timestamp)}" else "历史版本预览",
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (preview.content.isBlank()) {
+                        Text(
+                            text = "（空内容）",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        MarkdownView(
+                            markdown = preview.content,
+                            imageResolver = imageResolver,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showHistoryDialog = false
+                        onRestoreHistory(preview.fileName)
+                    },
+                ) { Text("恢复此版本") }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissHistoryPreview) { Text("返回") }
+            },
+        )
+    }
+
     if (showExportDialog) {
         AlertDialog(
             onDismissRequest = { showExportDialog = false },
@@ -695,6 +797,30 @@ fun EditorScreen(
                 TextButton(onClick = { showTagsDialog = false }) { Text("取消") }
             },
         )
+    }
+}
+
+@Composable
+private fun HistoryEntryRow(entry: NoteHistoryEntry, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Text(
+                text = formatTimestamp(entry.timestamp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "${entry.sizeBytes} 字节",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

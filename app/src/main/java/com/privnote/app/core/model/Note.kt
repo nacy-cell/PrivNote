@@ -31,6 +31,12 @@ data class TrashedNote(
     val trashPath: String,
 )
 
+data class NoteHistoryEntry(
+    val fileName: String,
+    val timestamp: Long,
+    val sizeBytes: Long,
+)
+
 data class SearchResult(
     val id: String,
     val title: String,

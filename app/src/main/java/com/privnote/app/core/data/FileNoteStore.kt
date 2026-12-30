@@ -1,6 +1,7 @@
 package com.privnote.app.core.data
 
 import com.privnote.app.core.model.Note
+import com.privnote.app.core.model.NoteHistoryEntry
 import com.privnote.app.core.model.NoteMeta
 import com.privnote.app.core.model.NoteText
 import com.privnote.app.core.model.TrashedNote
@@ -9,6 +10,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 class FileNoteStore(root: File) {
     val root: File = root.canonicalFile
@@ -243,6 +247,64 @@ class FileNoteStore(root: File) {
         return removed
     }
 
+    fun saveHistorySnapshot(
+        note: Note,
+        now: Long = System.currentTimeMillis(),
+        minIntervalMs: Long = HISTORY_INTERVAL_MS,
+        force: Boolean = false,
+    ): Boolean {
+        val dir = File(historyDir, note.meta.id)
+        val latest = listHistoryEntries(note.meta.id).maxOfOrNull { it.timestamp } ?: 0L
+        if (!force && latest > 0 && now - latest < minIntervalMs) return false
+        if (!dir.exists()) dir.mkdirs()
+        var stamp = now
+        while (File(dir, "$stamp.md").exists()) stamp++
+        writeAtomically(File(dir, "$stamp.md"), note.content)
+        pruneHistory(dir, now)
+        return true
+    }
+
+    fun listHistoryEntries(noteId: String): List<NoteHistoryEntry> {
+        val dir = File(historyDir, noteId)
+        if (!dir.isDirectory) return emptyList()
+        return dir.listFiles().orEmpty()
+            .filter { it.isFile && it.name.endsWith(".md") }
+            .mapNotNull { file ->
+                val stamp = file.name.removeSuffix(".md").toLongOrNull() ?: return@mapNotNull null
+                NoteHistoryEntry(fileName = file.name, timestamp = stamp, sizeBytes = file.length())
+            }
+            .sortedByDescending { it.timestamp }
+    }
+
+    fun readHistorySnapshot(noteId: String, fileName: String): String? {
+        if (fileName.contains('/') || fileName.contains('\\') || fileName.contains("..")) return null
+        val file = File(File(historyDir, noteId), fileName)
+        return if (file.isFile) runCatching { file.readText(Charsets.UTF_8) }.getOrNull() else null
+    }
+
+    fun clearHistory(noteId: String) {
+        File(historyDir, noteId).deleteRecursively()
+    }
+
+    private fun pruneHistory(dir: File, now: Long) {
+        val entries = dir.listFiles().orEmpty()
+            .filter { it.isFile && it.name.endsWith(".md") }
+            .mapNotNull { file -> file.name.removeSuffix(".md").toLongOrNull()?.let { it to file } }
+            .sortedByDescending { it.first }
+        if (entries.isEmpty()) return
+        val keep = mutableSetOf<String>()
+        entries.take(HISTORY_MAX_ENTRIES).forEach { keep.add(it.second.name) }
+        val zone = ZoneId.systemDefault()
+        val cutoffDay = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().minusDays(HISTORY_DAILY_DAYS - 1L)
+        val seenDays = mutableSetOf<LocalDate>()
+        for ((stamp, file) in entries) {
+            val day = Instant.ofEpochMilli(stamp).atZone(zone).toLocalDate()
+            if (day < cutoffDay) continue
+            if (seenDays.add(day)) keep.add(file.name)
+        }
+        entries.filter { it.second.name !in keep }.forEach { it.second.delete() }
+    }
+
     fun saveDraft(noteId: String, body: String) {
         writeAtomically(File(draftsDir, "$noteId.md"), body)
     }
@@ -430,6 +492,9 @@ class FileNoteStore(root: File) {
     companion object {
         const val DEFAULT_TITLE = "未命名笔记"
         const val TRASH_RETENTION_DAYS = 30
+        const val HISTORY_INTERVAL_MS = 5L * 60 * 1000
+        const val HISTORY_MAX_ENTRIES = 30
+        const val HISTORY_DAILY_DAYS = 7
         private const val DAY_MILLIS = 24L * 60 * 60 * 1000
     }
 }
