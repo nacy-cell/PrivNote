@@ -7,4 +7,6 @@ data class AppSettings(
     val dynamicColor: Boolean = true,
     val fontSizeSp: Int = 16,
     val lineHeightSp: Int = 26,
+    val appLockEnabled: Boolean = false,
+    val screenshotBlocked: Boolean = false,
 )

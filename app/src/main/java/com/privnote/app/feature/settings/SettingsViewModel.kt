@@ -47,6 +47,26 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { repository.setLineHeight(heightSp) }
     }
 
+    fun setScreenshotBlocked(enabled: Boolean) {
+        viewModelScope.launch { repository.setScreenshotBlocked(enabled) }
+    }
+
+    fun setPin(pin: String) {
+        viewModelScope.launch {
+            runCatching { repository.setPin(pin) }
+                .onSuccess { _message.value = "应用锁已开启" }
+                .onFailure { _message.value = "设置失败：${it.message ?: "未知错误"}" }
+        }
+    }
+
+    fun disableAppLock(pin: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val success = runCatching { repository.disableAppLock(pin) }.getOrDefault(false)
+            if (!success) _message.value = "PIN 错误，无法关闭应用锁"
+            onResult(success)
+        }
+    }
+
     fun rebuildSemanticIndex() {
         if (_rebuilding.value) return
         viewModelScope.launch {
