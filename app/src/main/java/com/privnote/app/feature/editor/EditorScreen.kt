@@ -594,6 +594,7 @@ fun EditorScreen(
                                 leadingIcon = { Icon(imageVector = Icons.Filled.History, contentDescription = null) },
                                 onClick = {
                                     menuOpen = false
+                                    commitLive()
                                     showHistoryDialog = true
                                     onLoadHistory()
                                 },
@@ -684,10 +685,10 @@ fun EditorScreen(
                                 blocks = liveBlocks,
                                 activeBlock = block,
                                 activeField = activeField,
-                                onActiveFieldChange = { updated ->
-                                    activeField = updated
+                                onActiveFieldChange = { sourceBlock, updated ->
                                     val currentBlock = activeBlock
-                                    if (currentBlock != null) {
+                                    if (currentBlock != null && currentBlock == sourceBlock) {
+                                        activeField = updated
                                         val full = MarkdownBlocks.replaceBlock(
                                             liveBase,
                                             currentBlock,
@@ -1308,7 +1309,7 @@ private fun LivePane(
     blocks: List<MarkdownBlock>,
     activeBlock: MarkdownBlock?,
     activeField: TextFieldValue,
-    onActiveFieldChange: (TextFieldValue) -> Unit,
+    onActiveFieldChange: (MarkdownBlock, TextFieldValue) -> Unit,
     onActivate: (MarkdownBlock) -> Unit,
     imageResolver: ((String) -> File?)?,
     onOpenLink: ((String) -> Unit)?,
@@ -1334,11 +1335,11 @@ private fun LivePane(
         }
         blocks.forEachIndexed { index, block ->
             key(index) {
-                if (activeBlock === block) {
+                if (activeBlock == block) {
                     ActiveBlockEditor(
                         block = block,
                         field = activeField,
-                        onChange = onActiveFieldChange,
+                        onChange = { updated -> onActiveFieldChange(block, updated) },
                     )
                 } else {
                     val nextStart = blocks.getOrNull(index + 1)?.startLine ?: Int.MAX_VALUE
